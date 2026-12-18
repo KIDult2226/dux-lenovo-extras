@@ -1,0 +1,16 @@
+{
+  "id": "lenovoKbdLight",
+  "name": "键盘彩灯",
+  "description": "Lenovo Y900 原装磁吸键盘彩灯开关与灯效快控（由联想附加功能统一管理）。",
+  "version": "0.1.0",
+  "author": "kidult226",
+  "icon": "keyboard",
+  "type": "composite",
+  "capabilities": ["dankbar-widget", "control-center", "lenovo-y900"],
+  "components": {
+    "widget": "./LenovoKbdLightWidget.qml"
+  },
+  "permissions": ["process"],
+  "category": "hardware",
+  "requires_dms": ">=2.0.0"
+}

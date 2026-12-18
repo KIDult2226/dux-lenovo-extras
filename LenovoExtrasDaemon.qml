@@ -1,14 +1,208 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Quickshell
+import qs.Common
 import qs.Modules.Plugins
+import qs.Services
 
-// Invisible daemon surface. Hardware is controlled by the Settings page
-// through lenovo-extras-ctl; this surface keeps the plugin loadable as an
-// independent Dux plugin and is the future home for background events such as
-// keyboard hotplug notifications or torch safety timers.
+// Background automation for the AW22127 rear ring. It mirrors the stock
+// Lenovo behavior: charging shows a battery-level colour, and new desktop
+// notifications briefly chase a category colour around the ring. User
+// settings from the "联想附加功能" page always win when automation is off or
+// idle.
 PluginComponent {
     id: root
 
     property var popoutService: null
+    readonly property string ctlPath: "/usr/local/bin/lenovo-extras-ctl"
+
+    property bool chargingEnabled: true
+    property bool notifyEnabled: true
+    property bool notifyIgnoreDnd: false
+    property bool baseRingEnabled: false
+    property string baseRingColor: "#00ffcc"
+    property string baseRingEffect: "steady"
+    property int baseRingBrightness: 180
+
+    property bool notificationsSeeded: false
+    property var seenWrappers: []
+    property double notifyUntil: 0
+    property string notifyColor: "#ff2020"
+    property string notifyKind: ""
+    property string appliedKey: ""
+
+    function loadSetting(key, fallback) {
+        if (!pluginService || !pluginId)
+            return fallback;
+        try {
+            const v = pluginService.loadPluginData(pluginId, key, fallback);
+            return (v === undefined || v === null) ? fallback : v;
+        } catch (e) {
+            return fallback;
+        }
+    }
+
+    function refreshSettings() {
+        chargingEnabled = !!loadSetting("ringChargingEnabled", true);
+        notifyEnabled = !!loadSetting("ringNotificationEnabled", true);
+        notifyIgnoreDnd = !!loadSetting("ringNotifyIgnoreDnd", false);
+        baseRingEnabled = !!loadSetting("ringEnabled", false);
+        baseRingColor = String(loadSetting("ringColor", "#00ffcc"));
+        baseRingEffect = String(loadSetting("ringEffect", "steady"));
+        const rawBrightness = Number(loadSetting("ringBrightness", 180));
+        baseRingBrightness = isNaN(rawBrightness) ? 180 : Math.max(0, Math.min(255, Math.round(rawBrightness)));
+    }
+
+    function runPattern(effect, ms, brightness, colors) {
+        const args = ["ring", "pattern", effect, String(ms), String(brightness)];
+        for (let i = 0; i < colors.length; i++)
+            args.push(colors[i]);
+        Quickshell.execDetached([ctlPath].concat(args));
+    }
+
+    function setDesired(key, effect, ms, brightness, colors) {
+        if (key === appliedKey)
+            return;
+        appliedKey = key;
+        runPattern(effect, ms, brightness, colors);
+    }
+
+    function applyBaseRing() {
+        const allowed = ["steady", "rotation", "cycle"];
+        const effect = allowed.indexOf(baseRingEffect) !== -1 ? baseRingEffect : "steady";
+        const brightness = baseRingEnabled ? baseRingBrightness : 0;
+        const color = baseRingColor || "#00ffcc";
+        setDesired("base:" + color + ":" + effect + ":" + brightness,
+                   effect, 120, brightness, [color]);
+    }
+
+    function chargeColor(level) {
+        if (level < 20)
+            return "#ff2020";
+        if (level < 50)
+            return "#ff8000";
+        if (level < 80)
+            return "#00c8ff";
+        return "#20ff60";
+    }
+
+    function applyCharging() {
+        const rawLevel = Number(BatteryService.batteryLevel);
+        const level = isNaN(rawLevel) ? 0 : rawLevel;
+        const color = chargeColor(level);
+        const brightness = level >= 80 ? 150 : 180;
+        // Slow colour/dark cycle makes charging visibly alive while keeping the
+        // battery-level colour dominant.
+        setDesired("charge:" + color + ":" + brightness,
+                   "cycle", 320, brightness, [color, "000000"]);
+    }
+
+    function notificationColor(w) {
+        const text = String((w.appName || "") + " " + (w.desktopEntry || "") + " " + (w.summary || "")).toLowerCase();
+        if (Number(w.urgency || 0) >= 2 || /来电|电话|call|dialer|phone/.test(text))
+            return "#ff2020";
+        if (text.indexOf("wechat") !== -1 || text.indexOf("微信") !== -1)
+            return "#20ff60";
+        if (text.indexOf("telegram") !== -1)
+            return "#4090ff";
+        if (text.indexOf("qq") !== -1 || text.indexOf("tim") !== -1)
+            return "#30c8ff";
+        if (/短信|信息|sms|message/.test(text))
+            return "#80ff80";
+        return "#ffd080";
+    }
+
+    function wasSeen(w) {
+        for (let i = 0; i < seenWrappers.length; i++)
+            if (seenWrappers[i] === w)
+                return true;
+        return false;
+    }
+
+    function checkNotifications() {
+        const list = NotificationService.allWrappers;
+        if (!notificationsSeeded) {
+            const seed = [];
+            if (list) {
+                for (let i = 0; i < list.length; i++)
+                    if (list[i])
+                        seed.push(list[i]);
+            }
+            seenWrappers = seed;
+            notificationsSeeded = true;
+            return;
+        }
+        if (!list || list.length === 0)
+            return;
+        let newest = null;
+        for (let i = 0; i < list.length; i++) {
+            const w = list[i];
+            if (!w || wasSeen(w))
+                continue;
+            seenWrappers.push(w);
+            newest = w;
+        }
+        if (seenWrappers.length > 128)
+            seenWrappers = seenWrappers.slice(-64);
+        if (!newest || !notifyEnabled || !baseRingEnabled)
+            return;
+        if (!notifyIgnoreDnd && typeof SessionData !== "undefined" && SessionData.doNotDisturb)
+            return;
+        notifyColor = notificationColor(newest);
+        notifyKind = String(newest.appName || "");
+        notifyUntil = Date.now() + 6000;
+    }
+
+    function tick() {
+        refreshSettings();
+        const now = Date.now();
+        checkNotifications();
+        if (!baseRingEnabled) {
+            // "背部灯环" is the master switch for both manual and automatic ring output.
+            notifyUntil = 0;
+            notifyColor = "";
+            notifyKind = "";
+            applyBaseRing();
+            return;
+        }
+        if (notifyUntil > 0 && now < notifyUntil) {
+            // Rapid chase with a dark gap works as a clear "flash" using the
+            // AW22127 rotation engine.
+            setDesired("notify:" + notifyColor,
+                       "rotation", 120, 255, [notifyColor, "000000"]);
+            return;
+        }
+        if (notifyUntil > 0 && now >= notifyUntil) {
+            notifyUntil = 0;
+            notifyColor = "";
+            notifyKind = "";
+        }
+        if (chargingEnabled && BatteryService.hasBatteryReading && BatteryService.isCharging) {
+            applyCharging();
+            return;
+        }
+        // Idle: restore the user's own ring settings. setDesired de-dupes so
+        // this is cheap when the settings have not changed.
+        applyBaseRing();
+    }
+
+    Timer {
+        interval: 500
+        running: true
+        repeat: true
+        onTriggered: root.tick()
+    }
+
+    Component.onCompleted: {
+        // Give Dux's NotificationService and BatteryService a moment to seed.
+        seedTimer.start();
+    }
+
+    Timer {
+        id: seedTimer
+        interval: 900
+        repeat: false
+        onTriggered: root.checkNotifications()
+    }
 }

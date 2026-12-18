@@ -1,0 +1,54 @@
+diff --git a/quickshell/Modules/ControlCenter/Widgets/CcTile.qml b/quickshell/Modules/ControlCenter/Widgets/CcTile.qml
+index 511f2af51..41fc383cb 100644
+--- a/quickshell/Modules/ControlCenter/Widgets/CcTile.qml
++++ b/quickshell/Modules/ControlCenter/Widgets/CcTile.qml
+@@ -63,6 +63,7 @@ Item {
+     }
+     property bool showExpand: false
+     property bool opensPage: false
++    property bool tapToggles: false
+     property color restIconColor: CcMetrics.tileInactiveContent
+     property Component tallContent: null
+     // The tile's own state. The island disables a face while it fades in, and that must not restyle the tile.
+@@ -158,7 +159,7 @@ Item {
+     function activate() {
+         if (!acceptsInput)
+             return;
+-        if (showExpand && !compact && !opensPage) {
++        if (showExpand && !compact && !opensPage && !tapToggles) {
+             expandClicked();
+             return;
+         }
+diff --git a/quickshell/Modules/ControlCenter/Widgets/PluginTile.qml b/quickshell/Modules/ControlCenter/Widgets/PluginTile.qml
+index d8cdb6ab3..b03628ac5 100644
+--- a/quickshell/Modules/ControlCenter/Widgets/PluginTile.qml
++++ b/quickshell/Modules/ControlCenter/Widgets/PluginTile.qml
+@@ -20,6 +20,7 @@ CcTile {
+     active: instance?.ccWidgetIsActive ?? false
+     toggle: available && (instance?.ccWidgetIsToggle ?? true)
+     showExpand: hasDetail
++    tapToggles: instance?.ccWidgetToggleOnTap ?? false
+     opensPage: (!toggle || compact) && hasDetail
+     expandedContent: instance?.ccExpandedContent ?? null
+     expandedMinimumHeight: instance?.ccExpandedMinimumHeight ?? Theme.listItemHeight
+@@ -34,7 +35,7 @@ CcTile {
+             PopoutService.openSettingsWithTab(pluginMeta ? (SettingsTabs.pluginPrefix + pluginId) : "plugins");
+             return;
+         }
+-        if ((compact || !toggle) && hasDetail) {
++        if ((compact || !toggle) && hasDetail && !(instance?.ccWidgetToggleOnTap ?? false)) {
+             expandClicked();
+             return;
+         }
+diff --git a/quickshell/Modules/Plugins/PluginComponent.qml b/quickshell/Modules/Plugins/PluginComponent.qml
+index 3099d211d..c02827686 100644
+--- a/quickshell/Modules/Plugins/PluginComponent.qml
++++ b/quickshell/Modules/Plugins/PluginComponent.qml
+@@ -76,6 +76,7 @@ Item {
+     property string ccWidgetSecondaryText: ""
+     property bool ccWidgetIsActive: false
+     property bool ccWidgetIsToggle: true
++    property bool ccWidgetToggleOnTap: false
+     property Component ccExpandedContent: null
+     // Unused; kept so older plugins still load.
+     property Component ccFooterContent: null

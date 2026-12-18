@@ -1,0 +1,16 @@
+{
+  "id": "lenovoRingLight",
+  "name": "背部灯环",
+  "description": "Lenovo Y900 背部 AW22127 灯环总开关与灯效快控（由联想附加功能统一管理）。",
+  "version": "0.1.0",
+  "author": "kidult226",
+  "icon": "lightbulb",
+  "type": "composite",
+  "capabilities": ["dankbar-widget", "control-center", "lenovo-y900"],
+  "components": {
+    "widget": "./LenovoRingLightWidget.qml"
+  },
+  "permissions": ["process"],
+  "category": "hardware",
+  "requires_dms": ">=2.0.0"
+}

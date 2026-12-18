@@ -1,7 +1,7 @@
 # Lenovo Y900: let the desktop user (wheel group) control the keyboard RGB,
 # AW22127 ring and PM8550 torch through the Dux "联想附加功能" plugin.
-SUBSYSTEM=="leds", KERNEL=="lenovo:*", ACTION=="add|change", RUN+="/bin/chgrp wheel /sys%p/brightness /sys%p/../../rgb /sys%p/../../mode"
-SUBSYSTEM=="leds", KERNEL=="lenovo:*", ACTION=="add|change", RUN+="/bin/chmod 0664 /sys%p/brightness /sys%p/../../rgb /sys%p/../../mode"
+SUBSYSTEM=="leds", KERNEL=="lenovo:*", ACTION=="add|change", RUN+="/bin/chgrp wheel /sys%p/brightness /sys%p/../../rgb /sys%p/../../mode /sys%p/../../speed"
+SUBSYSTEM=="leds", KERNEL=="lenovo:*", ACTION=="add|change", RUN+="/bin/chmod 0664 /sys%p/brightness /sys%p/../../rgb /sys%p/../../mode /sys%p/../../speed"
 SUBSYSTEM=="leds", KERNEL=="aw22127*", ACTION=="add|change", RUN+="/bin/chgrp wheel /sys%p/brightness /sys%p/max_brightness /sys%p/multi_intensity /sys%p/rotation /sys%p/cycle /sys%p/zone_colors"
 SUBSYSTEM=="leds", KERNEL=="aw22127*", ACTION=="add|change", RUN+="/bin/chmod 0664 /sys%p/brightness /sys%p/max_brightness /sys%p/multi_intensity /sys%p/rotation /sys%p/cycle /sys%p/zone_colors"
 SUBSYSTEM=="leds", KERNEL=="*flash*", ACTION=="add|change", RUN+="/bin/chgrp wheel /sys%p/brightness /sys%p/max_brightness /sys%p/flash_strobe /sys%p/flash_timeout /sys%p/flash_fault"

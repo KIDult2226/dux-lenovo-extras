@@ -1,6 +1,6 @@
 #!/bin/bash
-# Install the Dux "联想附加功能" plugin. Run as root for the helper/udev step,
-# then run the user plugin step as the desktop user.
+# Install the Dux "联想附加功能" plugin family. Run as root for the helper/udev
+# step, then run the user plugin step as the desktop user.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
@@ -11,9 +11,17 @@ if [[ ${1:-} == --system ]]; then
     udevadm trigger --subsystem-match=leds
     echo "Installed helper and udev rule"
 else
-    dest="$HOME/.config/dms/plugins/lenovoExtras"
+    root="$HOME/.config/dms/plugins"
+    dest="$root/lenovoExtras"
     mkdir -p "$dest"
     install -m644 plugin.json LenovoExtrasDaemon.qml LenovoExtrasWidget.qml LenovoExtrasSettings.qml "$dest/"
-    echo "Installed plugin files to $dest"
-    echo "Enable it with: dms ipc call plugins enable lenovoExtras"
+    for companion in lenovoKbdLight lenovoRingLight; do
+        mkdir -p "$root/$companion"
+        install -m644 "companions/$companion/plugin.json" "companions/$companion"/*.qml "$root/$companion/"
+    done
+    echo "Installed plugin files to $root/lenovoExtras (+ lenovoKbdLight, lenovoRingLight)"
+    echo "Enable with:"
+    echo "  dms ipc call plugins enable lenovoExtras"
+    echo "  dms ipc call plugins enable lenovoKbdLight"
+    echo "  dms ipc call plugins enable lenovoRingLight"
 fi

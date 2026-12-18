@@ -48,7 +48,9 @@ PluginSettings {
     function applyKeyboard() {
         if (!root.ready)
             return;
-        runCtl("keyboard", ["apply", kbdColor.value.toString(), kbdMode.value, kbdEnabled.value ? "1" : "0"]);
+        const allowed = ["always", "color_pulse", "breathe"];
+        const mode = allowed.indexOf(kbdMode.value) !== -1 ? kbdMode.value : "color_pulse";
+        runCtl("keyboard", ["apply", kbdColor.value.toString(), mode, kbdEnabled.value ? "1" : "0", kbdSpeed.value]);
     }
 
     function applyRing() {
@@ -72,6 +74,8 @@ PluginSettings {
         interval: 250
         repeat: false
         onTriggered: {
+            if (["always", "color_pulse", "breathe"].indexOf(kbdMode.value) === -1)
+                kbdMode.value = "color_pulse";
             root.ready = true;
             root.refreshStatus();
             root.applyKeyboard();
@@ -147,14 +151,25 @@ PluginSettings {
         id: kbdMode
         settingKey: "keyboardMode"
         label: "键盘灯效"
-        description: "对应原厂键盘 MCU 的 RGB 模式表。"
+        description: "对应原厂 Zui 键盘服务的 RGB 模式:常亮、彩色律动(color_pulse)或白色呼吸。"
         defaultValue: "always"
         options: [
             { label: "常亮", value: "always" },
-            { label: "呼吸", value: "breathe" },
-            { label: "脉冲", value: "pulse" },
-            { label: "闪烁", value: "flash" },
-            { label: "慢闪", value: "blink" }
+            { label: "彩色律动", value: "color_pulse" },
+            { label: "白色呼吸", value: "breathe" }
+        ]
+    }
+
+    SelectionSetting {
+        id: kbdSpeed
+        settingKey: "keyboardSpeed"
+        label: "灯效速度"
+        description: "原厂 dynamic effect period:2/4/7。"
+        defaultValue: "medium"
+        options: [
+            { label: "慢", value: "slow" },
+            { label: "中", value: "medium" },
+            { label: "快", value: "fast" }
         ]
     }
 
@@ -171,7 +186,7 @@ PluginSettings {
         id: ringEnabled
         settingKey: "ringEnabled"
         label: "启用背部灯环"
-        description: "控制 AW22127 后置灯环/灯带;关闭时停止输出。"
+        description: "AW22127 灯环总开关;关闭后自定义灯效与充电/通知自动化都会停止。"
         defaultValue: false
     }
 
@@ -204,6 +219,39 @@ PluginSettings {
         defaultValue: 180
         minimum: 0
         maximum: 255
+    }
+
+    // ------------------------- 灯环自动化 -------------------------
+    StyledText {
+        width: parent.width
+        text: "灯环自动化"
+        font.pixelSize: Theme.fontSizeMedium
+        font.weight: Font.Bold
+        color: Theme.surfaceText
+    }
+
+    ToggleSetting {
+        id: ringChargingEnabled
+        settingKey: "ringChargingEnabled"
+        label: "充电时按电量显示颜色"
+        description: "插电充电时覆盖自定义灯效:低于20%红、20-49%橙、50-79%蓝、80%以上绿,慢速呼吸。"
+        defaultValue: true
+    }
+
+    ToggleSetting {
+        id: ringNotificationEnabled
+        settingKey: "ringNotificationEnabled"
+        label: "通知到达时闪灯提示"
+        description: "新通知到达时用对应类别颜色快速旋转 6 秒:来电红色、微信绿色、QQ 青蓝、Telegram 蓝色、短信绿色、其他暖白。"
+        defaultValue: true
+    }
+
+    ToggleSetting {
+        id: ringNotifyIgnoreDnd
+        settingKey: "ringNotifyIgnoreDnd"
+        label: "勿扰模式下也闪灯"
+        description: "默认遵循 Dux 勿扰模式;开启后即使勿扰开启,通知到达仍会点亮灯环提示。"
+        defaultValue: false
     }
 
     // ------------------------- 后置闪光灯 -------------------------
@@ -248,6 +296,10 @@ PluginSettings {
     }
     Connections {
         target: kbdMode
+        function onValueChanged() { if (root.ready) root.applyKeyboard(); }
+    }
+    Connections {
+        target: kbdSpeed
         function onValueChanged() { if (root.ready) root.applyKeyboard(); }
     }
     Connections {

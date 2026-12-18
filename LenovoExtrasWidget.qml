@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Quickshell
 import qs.Common
 import qs.Modules.Plugins
 import qs.Modules.ControlCenter
@@ -8,12 +9,13 @@ import qs.Modules.ControlCenter.Widgets
 import qs.DCommon.Widgets
 
 // Control Center quick tile for the rear PM8550 flashlight. The icon box
-// toggles torch on/off; tapping the label opens the three-level detail page.
+// toggles torch on/off; tapping the label opens the five-level detail page.
 PluginComponent {
     id: root
 
     property bool torchOn: false
     property string torchLevel: "5"
+    property bool userInteracted: false
 
     readonly property string ctlPath: "/usr/local/bin/lenovo-extras-ctl"
     readonly property var levelValues: ({ "1": 51, "2": 102, "3": 153, "4": 204, "5": 255 })
@@ -24,6 +26,8 @@ PluginComponent {
     ccWidgetSecondaryText: torchOn ? ("亮度 " + torchLevel + " 档 · " + levelPercents[torchLevel] + "%") : "已关闭"
     ccWidgetIsActive: torchOn
     ccWidgetIsToggle: true
+    // Tap anywhere toggles; long-press/right-click opens the 5-level detail menu.
+    ccWidgetToggleOnTap: true
     ccDetailHeight: 330
 
     function runCtl(action, args, done) {
@@ -42,6 +46,8 @@ PluginComponent {
         }
         runCtl("status", [], function(out, code) {
             if (code !== 0)
+                return;
+            if (root.userInteracted)
                 return;
             try {
                 const state = JSON.parse(out);
@@ -69,29 +75,30 @@ PluginComponent {
     }
 
     function applyTorch() {
-        if (!root.touchReady) {
-            loadState();
-            return;
-        }
+        // execDetached launches immediately and survives the Control Center
+        // tile being destroyed when the popup closes. Proc.runCommand owned
+        // by this Item can be aborted before its debounce timer fires.
         if (torchOn)
-            runCtl("torch", ["level", torchLevel], function(_, __) { saveState(); });
+            Quickshell.execDetached([ctlPath, "torch", "level", torchLevel]);
         else
-            runCtl("torch", ["set", "0"], function(_, __) { saveState(); });
+            Quickshell.execDetached([ctlPath, "torch", "set", "0"]);
     }
 
     function setTorchLevel(level) {
         if (["1", "2", "3", "4", "5"].indexOf(String(level)) === -1)
             return;
-        torchLevel = level;
-        saveState();
+        root.userInteracted = true;
+        torchLevel = String(level);
         if (torchOn)
             applyTorch();
+        saveState();
     }
 
     onCcWidgetToggled: {
+        root.userInteracted = true;
         torchOn = !torchOn;
-        saveState();
         applyTorch();
+        saveState();
     }
 
     Timer {

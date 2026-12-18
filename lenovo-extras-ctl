@@ -18,7 +18,8 @@ KB_RGB_FALLBACKS = [
     Path("/sys/bus/serial/devices/serial1-0/rgb"),
 ]
 HEX_RE = re.compile(r"^[0-9a-fA-F]{6}$")
-MODES = ("no", "always", "breathe", "pulse", "flash", "blink")
+MODES = ("no", "always", "color_pulse", "breathe", "flash", "blink")
+SPEEDS = ("slow", "medium", "fast")
 
 
 def fail(message):
@@ -42,15 +43,20 @@ def find_keyboard():
             rgb = candidate
             break
     mode = None
+    speed = None
     if rgb is not None:
         candidate = rgb.parent / "mode"
         if candidate.exists():
             mode = candidate
-    if not (rgb and mode and (KB_LED / "brightness").exists()):
+        candidate = rgb.parent / "speed"
+        if candidate.exists():
+            speed = candidate
+    if not (rgb and mode and speed and (KB_LED / "brightness").exists()):
         return None
     return {
         "rgb": rgb,
         "mode": mode,
+        "speed": speed,
         "led": KB_LED,
     }
 
@@ -130,16 +136,55 @@ def palette_for(base):
     return [base, second, third]
 
 
-def keyboard_apply(color, mode, enabled):
+def keyboard_apply(color, mode, enabled, speed="medium"):
     kb = find_keyboard()
     if kb is None:
         raise RuntimeError("未检测到键盘控制节点(请确认键盘已连接且驱动已加载)")
     color = normalize_color(color)
     if mode not in MODES:
         raise ValueError(f"无效键盘灯效 {mode!r}")
+    if speed not in SPEEDS:
+        raise ValueError(f"无效键盘灯效速度 {speed!r}")
     write_attr(kb["rgb"], color)
     write_attr(kb["mode"], mode)
+    write_attr(kb["speed"], speed)
     write_attr(kb["led"] / "brightness", "1" if enabled else "0")
+
+
+def ring_pattern(effect, ms, brightness, colors):
+    ring = find_ring()
+    if ring is None:
+        raise RuntimeError("未检测到 AW22127 灯环控制节点")
+    brightness = int(brightness)
+    ms = int(ms)
+    if not 0 <= brightness <= 255:
+        raise ValueError("亮度必须是 0-255")
+    if not 100 <= ms <= 65535:
+        raise ValueError("周期必须是 100-65535 ms")
+    if effect not in ("steady", "rotation", "cycle"):
+        raise ValueError(f"无效灯环效果 {effect!r}")
+    colors = [normalize_color(c) for c in colors]
+    if not colors:
+        raise ValueError("至少需要一个颜色")
+    if len(colors) > 5:
+        raise ValueError("最多 5 个颜色")
+    r, g, b = (parse_hex(colors[0][i:i + 2]) for i in (0, 2, 4))
+    if brightness == 0:
+        write_attr(ring["brightness"], 0)
+        return
+    if effect == "steady":
+        ring_apply(colors[0], "steady", brightness)
+        return
+    # Start from a clean steady state; the driver requires non-zero brightness
+    # before accepting rotation/cycle timing commands.
+    write_attr(ring["brightness"], 0)
+    write_attr(ring["multi_intensity"], f"{r} {g} {b}")
+    write_attr(ring["brightness"], brightness)
+    rendered = " ".join(colors)
+    if effect == "rotation":
+        write_attr(ring["rotation"], f"{ms} ccw {rendered}")
+    else:
+        write_attr(ring["cycle"], f"{ms} {rendered}")
 
 
 def ring_apply(color, effect, brightness):
@@ -147,34 +192,17 @@ def ring_apply(color, effect, brightness):
     if ring is None:
         raise RuntimeError("未检测到 AW22127 灯环控制节点")
     color = normalize_color(color)
-    try:
-        brightness = int(brightness)
-    except ValueError:
-        raise ValueError("亮度必须是 0-255")
+    brightness = int(brightness)
     if not 0 <= brightness <= 255:
         raise ValueError("亮度必须是 0-255")
     if effect not in ("steady", "rotation", "cycle"):
         raise ValueError(f"无效灯环效果 {effect!r}")
-    if brightness == 0:
-        write_attr(ring["brightness"], 0)
-        return
-    r, g, b = parse_hex(color[0:2]), parse_hex(color[2:4]), parse_hex(color[4:6])
-    palette = palette_for(color)
     if effect == "steady":
         # clear a running effect and restart the steady colour
-        write_attr(ring["brightness"], 0)
-        write_attr(ring["multi_intensity"], f"{r} {g} {b}")
-        write_attr(ring["brightness"], brightness)
+        ring_pattern("steady", 100, brightness, [color])
         return
-    # The AW22127 effect store requires a non-zero brightness; start from a
-    # clean steady state, then issue the rotation/cycle command.
-    write_attr(ring["brightness"], 0)
-    write_attr(ring["multi_intensity"], f"{r} {g} {b}")
-    write_attr(ring["brightness"], brightness)
-    if effect == "rotation":
-        write_attr(ring["rotation"], f"120 ccw {palette[0]} {palette[1]} {palette[2]}")
-    else:
-        write_attr(ring["cycle"], f"100 {palette[0]} {palette[1]} {palette[2]}")
+    palette = palette_for(color)
+    ring_pattern(effect, 120 if effect == "rotation" else 100, brightness, palette)
 
 
 # Android CameraCharacteristics on the stock rear camera reports
@@ -226,6 +254,7 @@ def status():
                 "enabled": int(read_attr(kb["led"] / "brightness")) > 0,
                 "rgb": read_attr(kb["rgb"]),
                 "mode": read_attr(kb["mode"]),
+                "speed": read_attr(kb["speed"]),
             }
         except Exception as e:  # noqa: BLE001 - report sysfs failures to UI
             result["keyboard"] = {"available": False, "error": str(e)}
@@ -262,8 +291,9 @@ def main(argv):
     if len(argv) < 2 or argv[1] in ("-h", "--help"):
         print(
             "usage: lenovo-extras-ctl status\n"
-            "       lenovo-extras-ctl keyboard apply <RRGGBB> <mode> <0|1>\n"
+            "       lenovo-extras-ctl keyboard apply <RRGGBB> <mode> <0|1> [slow|medium|fast]\n"
             "       lenovo-extras-ctl ring apply <RRGGBB> <steady|rotation|cycle> <0-255>\n"
+            "       lenovo-extras-ctl ring pattern <steady|rotation|cycle> <ms> <0-255> <RRGGBB>...\n"
             "       lenovo-extras-ctl torch set <0-255>\n"
             "       lenovo-extras-ctl torch level <1-5>"
         )
@@ -272,10 +302,12 @@ def main(argv):
     try:
         if cmd == "status":
             print(json.dumps(status(), ensure_ascii=False))
-        elif cmd == "keyboard" and len(argv) == 6 and argv[2] == "apply":
-            keyboard_apply(argv[3], argv[4], argv[5] == "1")
+        elif cmd == "keyboard" and 6 <= len(argv) <= 7 and argv[2] == "apply":
+            keyboard_apply(argv[3], argv[4], argv[5] == "1", argv[6] if len(argv) == 7 else "medium")
         elif cmd == "ring" and len(argv) == 6 and argv[2] == "apply":
             ring_apply(argv[3], argv[4], argv[5])
+        elif cmd == "ring" and len(argv) >= 7 and argv[2] == "pattern":
+            ring_pattern(argv[3], argv[4], argv[5], argv[6:])
         elif cmd == "torch" and len(argv) == 4 and argv[2] == "set":
             torch_set(argv[3])
         elif cmd == "torch" and len(argv) == 4 and argv[2] == "level":
