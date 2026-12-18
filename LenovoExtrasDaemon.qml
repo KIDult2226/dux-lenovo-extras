@@ -46,7 +46,7 @@ PluginComponent {
     function refreshSettings() {
         chargingEnabled = !!loadSetting("ringChargingEnabled", true);
         notifyEnabled = !!loadSetting("ringNotificationEnabled", true);
-        notifyIgnoreDnd = !!loadSetting("ringNotifyIgnoreDnd", false);
+        notifyIgnoreDnd = !!loadSetting("ringNotifyIgnoreDnd", true);
         baseRingEnabled = !!loadSetting("ringEnabled", false);
         baseRingColor = String(loadSetting("ringColor", "#00ffcc"));
         baseRingEffect = String(loadSetting("ringEffect", "steady"));

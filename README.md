@@ -6,7 +6,7 @@ Lenovo Y900 (TB522FU / SM8750) 的独立 Dux 插件、设置页与 Control Cente
 
 - **键盘彩灯**: 原装磁吸键盘 UART MCU;颜色(RGB)、原厂灯效(常亮 `always` / 彩色律动 `color_pulse` / 白色呼吸 `breathe`)、速度(慢/中/快)、开关。由 `lenovoKbdLight` 快控瓦片提供单点开关和长按灯效菜单。
 - **背部灯环**: Awinic AW22127 (i2c8 0x6a);颜色、常亮/旋转/循环效果、亮度 0-255。由 `lenovoRingLight` 快控瓦片提供总开关和长按灯效菜单。
-  - 自动化:`充电时按电量显示颜色`(低于20%红、20-49%橙、50-79%蓝、80%以上绿,慢速呼吸);`通知到达时闪灯提示`(来电红、微信绿、QQ 青蓝、Telegram 蓝、短信绿、其他暖白,6 秒快速旋转);默认遵循 Dux 勿扰,可在设置页打开"勿扰模式下也闪灯"。
+  - 自动化:`充电时按电量显示颜色`(低于20%红、20-49%橙、50-79%蓝、80%以上绿,慢速呼吸);`通知到达时闪灯提示`(来电红、微信绿、QQ 青蓝、Telegram 蓝、短信绿、其他暖白,6 秒快速旋转);默认在勿扰模式下也闪灯,可在设置页关闭"勿扰模式下也闪灯"以遵循 Dux 勿扰。
 - **后置闪光灯**: PM8550 4 通道闪光灯(源 1+4);Control Center 手电筒瓦片,单点开关、长按选择原厂 5 档亮度(`torchStrengthMaxLevel=5`,20%-100%,对应约 100-500 mA)。
 
 设置页入口: Dux Settings -> Plugins -> `联想附加功能`(`plugin id: lenovoExtras`)。后续 Lenovo 硬件补充直接在 `LenovoExtrasSettings.qml` 的新增分区与 `lenovo-extras-ctl` 的新子命令中扩展。
