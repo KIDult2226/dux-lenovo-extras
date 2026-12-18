@@ -73,8 +73,13 @@ PluginComponent {
         const effect = allowed.indexOf(baseRingEffect) !== -1 ? baseRingEffect : "steady";
         const brightness = baseRingEnabled ? baseRingBrightness : 0;
         const color = baseRingColor || "#00ffcc";
-        setDesired("base:" + color + ":" + effect + ":" + brightness,
-                   effect, 120, brightness, [color]);
+        const key = "base:" + color + ":" + effect + ":" + brightness;
+        if (key === appliedKey)
+            return;
+        appliedKey = key;
+        // Delegate to ring apply so rotation/cycle use the same generated
+        // three-colour palette as the settings page.
+        Quickshell.execDetached([ctlPath, "ring", "apply", color, effect, String(brightness)]);
     }
 
     function chargeColor(level) {
