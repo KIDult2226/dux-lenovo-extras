@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""Lenovo Y900 extra hardware control for the Dux '联想附加功能' plugin.
+
+All operations go through standard Linux LED/serdev sysfs attributes. The
+script is intentionally dependency-free so the Dux settings page can invoke it
+as the desktop user after the udev rule grants wheel access.
+"""
+import glob
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+KB_LED = Path("/sys/class/leds/lenovo:white:kbd_backlight")
+KB_RGB_FALLBACKS = [
+    KB_LED / "device" / "rgb",
+    Path("/sys/bus/serial/devices/serial1-0/rgb"),
+]
+HEX_RE = re.compile(r"^[0-9a-fA-F]{6}$")
+MODES = ("no", "always", "breathe", "pulse", "flash", "blink")
+
+
+def fail(message):
+    print(f"lenovo-extras-ctl: {message}", file=sys.stderr)
+    return 2
+
+
+def read_attr(path):
+    return Path(path).read_text().strip()
+
+
+def write_attr(path, value):
+    with open(path, "w") as f:
+        f.write(str(value))
+
+
+def find_keyboard():
+    rgb = None
+    for candidate in KB_RGB_FALLBACKS:
+        if candidate.exists():
+            rgb = candidate
+            break
+    mode = None
+    if rgb is not None:
+        candidate = rgb.parent / "mode"
+        if candidate.exists():
+            mode = candidate
+    if not (rgb and mode and (KB_LED / "brightness").exists()):
+        return None
+    return {
+        "rgb": rgb,
+        "mode": mode,
+        "led": KB_LED,
+    }
+
+
+def find_ring():
+    candidates = []
+    for path in sorted(glob.glob("/sys/class/leds/*")):
+        p = Path(path)
+        if (p / "multi_intensity").exists() and (
+            (p / "rotation").exists() or "aw22" in p.name.lower()
+        ):
+            candidates.append(p)
+    if not candidates:
+        return None
+    candidates.sort(key=lambda p: ("aw22" not in p.name.lower(), p.name))
+    p = candidates[0]
+    return {
+        "led": p,
+        "brightness": p / "brightness",
+        "multi_intensity": p / "multi_intensity",
+        "rotation": p / "rotation",
+        "cycle": p / "cycle",
+    }
+
+
+def find_torch():
+    candidates = []
+    for path in sorted(glob.glob("/sys/class/leds/*")):
+        p = Path(path)
+        if not (p / "brightness").exists():
+            continue
+        driver_link = p / "device" / "driver"
+        driver = ""
+        try:
+            driver = os.path.realpath(driver_link)
+        except OSError:
+            pass
+        if (p / "flash_strobe").exists() or "qcom-flash" in driver or "qcom_flash" in driver:
+            candidates.append(p)
+    if not candidates:
+        return None
+    p = candidates[0]
+    return {"led": p, "brightness": p / "brightness"}
+
+
+def normalize_color(value):
+    s = value.strip().lstrip("#")
+    if len(s) == 8:  # Qt QColor.toString() uses #aarrggbb
+        s = s[-6:]
+    if not HEX_RE.match(s):
+        raise ValueError(f"无效颜色 {value!r},需要 RRGGBB")
+    return s.lower()
+
+
+def parse_hex(value):
+    return int(value, 16)
+
+
+def color_from_sysfs(value):
+    parts = value.split()
+    if len(parts) != 3:
+        return "ffffff"
+    try:
+        r, g, b = (max(0, min(255, int(x))) for x in parts)
+    except ValueError:
+        return "ffffff"
+    return f"{r:02x}{g:02x}{b:02x}"
+
+
+def palette_for(base):
+    r = parse_hex(base[0:2])
+    g = parse_hex(base[2:4])
+    b = parse_hex(base[4:6])
+    # A small deterministic three-colour palette for rotation/cycle effects.
+    second = f"{g:02x}{b:02x}{r:02x}"
+    third = f"{b:02x}{r:02x}{g:02x}"
+    return [base, second, third]
+
+
+def keyboard_apply(color, mode, enabled):
+    kb = find_keyboard()
+    if kb is None:
+        raise RuntimeError("未检测到键盘控制节点(请确认键盘已连接且驱动已加载)")
+    color = normalize_color(color)
+    if mode not in MODES:
+        raise ValueError(f"无效键盘灯效 {mode!r}")
+    write_attr(kb["rgb"], color)
+    write_attr(kb["mode"], mode)
+    write_attr(kb["led"] / "brightness", "1" if enabled else "0")
+
+
+def ring_apply(color, effect, brightness):
+    ring = find_ring()
+    if ring is None:
+        raise RuntimeError("未检测到 AW22127 灯环控制节点")
+    color = normalize_color(color)
+    try:
+        brightness = int(brightness)
+    except ValueError:
+        raise ValueError("亮度必须是 0-255")
+    if not 0 <= brightness <= 255:
+        raise ValueError("亮度必须是 0-255")
+    if effect not in ("steady", "rotation", "cycle"):
+        raise ValueError(f"无效灯环效果 {effect!r}")
+    if brightness == 0:
+        write_attr(ring["brightness"], 0)
+        return
+    r, g, b = parse_hex(color[0:2]), parse_hex(color[2:4]), parse_hex(color[4:6])
+    palette = palette_for(color)
+    if effect == "steady":
+        # clear a running effect and restart the steady colour
+        write_attr(ring["brightness"], 0)
+        write_attr(ring["multi_intensity"], f"{r} {g} {b}")
+        write_attr(ring["brightness"], brightness)
+        return
+    # The AW22127 effect store requires a non-zero brightness; start from a
+    # clean steady state, then issue the rotation/cycle command.
+    write_attr(ring["brightness"], 0)
+    write_attr(ring["multi_intensity"], f"{r} {g} {b}")
+    write_attr(ring["brightness"], brightness)
+    if effect == "rotation":
+        write_attr(ring["rotation"], f"120 ccw {palette[0]} {palette[1]} {palette[2]}")
+    else:
+        write_attr(ring["cycle"], f"100 {palette[0]} {palette[1]} {palette[2]}")
+
+
+# Android CameraCharacteristics on the stock rear camera reports
+# torchStrengthMaxLevel=5 / default=5 (secondary camera max=1). Map the five
+# stock levels linearly onto the 500 mA torch current limit.
+TORCH_LEVELS = {1: 51, 2: 102, 3: 153, 4: 204, 5: 255}
+
+
+def torch_level_from_brightness(brightness):
+    if brightness <= 0:
+        return "off"
+    level = max(1, min(5, round(brightness * 5 / 255)))
+    return str(level)
+
+
+def torch_set_level(level):
+    try:
+        lvl = int(level)
+    except (TypeError, ValueError):
+        raise ValueError("档位必须是 1-5")
+    if lvl not in TORCH_LEVELS:
+        raise ValueError("档位必须是 1-5")
+    torch_set(TORCH_LEVELS[lvl])
+
+
+def torch_set(brightness):
+    torch = find_torch()
+    if torch is None:
+        raise RuntimeError("未检测到后置闪光灯控制节点")
+    try:
+        brightness = int(brightness)
+    except ValueError:
+        raise ValueError("亮度必须是 0-255")
+    brightness = max(0, min(255, brightness))
+    write_attr(torch["brightness"], brightness)
+
+
+def status():
+    result = {
+        "keyboard": {"available": False},
+        "ring": {"available": False},
+        "torch": {"available": False},
+    }
+    kb = find_keyboard()
+    if kb is not None:
+        try:
+            result["keyboard"] = {
+                "available": True,
+                "enabled": int(read_attr(kb["led"] / "brightness")) > 0,
+                "rgb": read_attr(kb["rgb"]),
+                "mode": read_attr(kb["mode"]),
+            }
+        except Exception as e:  # noqa: BLE001 - report sysfs failures to UI
+            result["keyboard"] = {"available": False, "error": str(e)}
+    ring = find_ring()
+    if ring is not None:
+        try:
+            brightness = int(read_attr(ring["brightness"]))
+            rotation = read_attr(ring["rotation"])
+            cycle = read_attr(ring["cycle"])
+            effect = "rotation" if rotation else ("cycle" if cycle else "steady")
+            result["ring"] = {
+                "available": True,
+                "brightness": brightness,
+                "color": color_from_sysfs(read_attr(ring["multi_intensity"])),
+                "effect": effect,
+            }
+        except Exception as e:  # noqa: BLE001
+            result["ring"] = {"available": False, "error": str(e)}
+    torch = find_torch()
+    if torch is not None:
+        try:
+            brightness = int(read_attr(torch["brightness"]))
+            result["torch"] = {
+                "available": True,
+                "brightness": brightness,
+                "level": torch_level_from_brightness(brightness),
+            }
+        except Exception as e:  # noqa: BLE001
+            result["torch"] = {"available": False, "error": str(e)}
+    return result
+
+
+def main(argv):
+    if len(argv) < 2 or argv[1] in ("-h", "--help"):
+        print(
+            "usage: lenovo-extras-ctl status\n"
+            "       lenovo-extras-ctl keyboard apply <RRGGBB> <mode> <0|1>\n"
+            "       lenovo-extras-ctl ring apply <RRGGBB> <steady|rotation|cycle> <0-255>\n"
+            "       lenovo-extras-ctl torch set <0-255>\n"
+            "       lenovo-extras-ctl torch level <1-5>"
+        )
+        return 0
+    cmd = argv[1]
+    try:
+        if cmd == "status":
+            print(json.dumps(status(), ensure_ascii=False))
+        elif cmd == "keyboard" and len(argv) == 6 and argv[2] == "apply":
+            keyboard_apply(argv[3], argv[4], argv[5] == "1")
+        elif cmd == "ring" and len(argv) == 6 and argv[2] == "apply":
+            ring_apply(argv[3], argv[4], argv[5])
+        elif cmd == "torch" and len(argv) == 4 and argv[2] == "set":
+            torch_set(argv[3])
+        elif cmd == "torch" and len(argv) == 4 and argv[2] == "level":
+            torch_set_level(argv[3])
+        else:
+            return fail("invalid arguments (use --help)")
+    except Exception as e:  # noqa: BLE001 - surface a clean error to the Dux UI
+        return fail(str(e))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,0 +1,28 @@
+{
+ "id": "lenovoExtras",
+ "name": "联想附加功能",
+ "description": "Lenovo Y900 硬件附加控制:原装键盘彩灯、背部 AW22127 灯环、后置闪光灯,以及后续 Lenovo 扩展功能。",
+ "version": "0.1.0",
+ "author": "kidult226",
+ "icon": "tune",
+ "type": "composite",
+ "settings": "./LenovoExtrasSettings.qml",
+ "permissions": [
+  "settings_read",
+  "settings_write",
+  "process"
+ ],
+ "capabilities": [
+  "daemon",
+  "dankbar-widget",
+  "control-center",
+  "hardware-control",
+  "lenovo-y900"
+ ],
+ "category": "hardware",
+ "requires_dms": ">=2.0.0",
+ "components": {
+  "daemon": "./LenovoExtrasDaemon.qml",
+  "widget": "./LenovoExtrasWidget.qml"
+ }
+}
