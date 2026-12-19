@@ -11,7 +11,7 @@ if [[ ${1:-} == --system ]]; then
     install -Dm644 data/face_detection_yunet_2023mar.onnx /usr/local/share/tb522fu/face_detection_yunet_2023mar.onnx
     if [[ ! -x tb522fu-face-presence || tb522fu-face-presence.cpp -nt tb522fu-face-presence ]]; then
         g++ -O2 -std=c++17 tb522fu-face-presence.cpp -o tb522fu-face-presence \
-            $(pkg-config --cflags gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0) -I/usr/include/opencv5 \
+            $(pkg-config --cflags gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0 opencv5) \
             $(pkg-config --libs gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0) \
             -lopencv_objdetect -lopencv_dnn -lopencv_imgcodecs -lopencv_imgproc -lopencv_core
     fi

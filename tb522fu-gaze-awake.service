@@ -1,5 +1,5 @@
 [Unit]
-Description=Keep Y900 screen awake while Gaze sees the user
+Description=Keep Y900 screen awake while front camera sees a face
 PartOf=graphical-session.target
 After=graphical-session.target
 
