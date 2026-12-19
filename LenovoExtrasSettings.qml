@@ -38,7 +38,13 @@ PluginSettings {
                 const keyboard = state.keyboard && state.keyboard.available ? "已连接" : "未连接";
                 const ring = state.ring && state.ring.available ? "已连接" : "未连接";
                 const torch = state.torch && state.torch.available ? "已连接" : "未连接";
-                root.statusText = "键盘彩灯: " + keyboard + " · 背部灯环: " + ring + " · 后置闪光灯: " + torch;
+                const doubleTap = state.double_tap && state.double_tap.available
+                    ? (state.double_tap.enabled ? "已开启" : "已关闭") : "不可用";
+                const attention = state.attention && state.attention.available
+                    ? (state.attention.active ? "运行中" : "已关闭") : "不可用";
+                root.statusText = "键盘彩灯: " + keyboard + " · 背部灯环: " + ring
+                    + " · 后置闪光灯: " + torch + " · 双击亮屏: " + doubleTap
+                    + " · 注视不息屏: " + attention;
             } catch (e) {
                 root.statusText = "状态解析失败";
             }
@@ -69,6 +75,18 @@ PluginSettings {
             runCtl("torch", ["set", "0"]);
     }
 
+    function applyAttention() {
+        if (!root.ready)
+            return;
+        runCtl("attention", ["apply", attentionEnabled.value ? "1" : "0"]);
+    }
+
+    function applyDoubleTap() {
+        if (!root.ready)
+            return;
+        runCtl("double-tap", ["apply", doubleTapEnabled.value ? "1" : "0"]);
+    }
+
     Timer {
         id: initTimer
         interval: 250
@@ -81,6 +99,8 @@ PluginSettings {
             root.applyKeyboard();
             root.applyRing();
             root.applyTorch();
+            root.applyAttention();
+            root.applyDoubleTap();
         }
     }
 
@@ -98,7 +118,7 @@ PluginSettings {
 
     StyledText {
         width: parent.width
-        text: "控制 Lenovo Y900 的键盘彩灯、背部灯环和后置闪光灯;后续 Lenovo 硬件补充也放在这里。"
+        text: "控制 Lenovo Y900 的键盘彩灯、背部灯环、后置闪光灯,以及注视不息屏与双击亮屏等附加硬件功能。"
         font.pixelSize: Theme.fontSizeSmall
         color: Theme.surfaceVariantText
         wrapMode: Text.WordWrap
@@ -286,6 +306,48 @@ PluginSettings {
         ]
     }
 
+    // ------------------------- 注视不息屏 -------------------------
+    StyledText {
+        width: parent.width
+        text: "注视不息屏"
+        font.pixelSize: Theme.fontSizeMedium
+        font.weight: Font.Bold
+        color: Theme.surfaceText
+    }
+
+    ToggleSetting {
+        id: attentionEnabled
+        settingKey: "attentionEnabled"
+        label: "启用注视不息屏"
+        description: "解锁且亮屏时周期性用前摄 YuNet 人脸检测判断用户在屏前并抑制息屏;离开、锁屏、面板熄灭或相机被占用时自动释放。Linux 没有原厂 AON 眼动接口,这是前摄人脸近似实现。"
+        defaultValue: false
+    }
+
+    // ------------------------- 双击亮屏 -------------------------
+    StyledText {
+        width: parent.width
+        text: "双击亮屏"
+        font.pixelSize: Theme.fontSizeMedium
+        font.weight: Font.Bold
+        color: Theme.surfaceText
+    }
+
+    ToggleSetting {
+        id: doubleTapEnabled
+        settingKey: "doubleTapEnabled"
+        label: "启用双击亮屏"
+        description: "锁屏/显示关闭后触摸控制器进入 NVT 手势模式,检测到双击时发送唤醒键;需要带双击手势支持的 loom10 内核。"
+        defaultValue: true
+    }
+
+    Connections {
+        target: attentionEnabled
+        function onValueChanged() { if (root.ready) root.applyAttention(); }
+    }
+    Connections {
+        target: doubleTapEnabled
+        function onValueChanged() { if (root.ready) root.applyDoubleTap(); }
+    }
     Connections {
         target: kbdEnabled
         function onValueChanged() { if (root.ready) root.applyKeyboard(); }

@@ -1,0 +1,242 @@
+#!/usr/bin/python3
+"""Keep Y900 awake while the front camera sees a face.
+
+This is a Linux-only approximation: the stock AON/Tobii eye-gaze pipeline
+(vendor IAONService + auxiliary camera) is not exposed to Linux.  A small
+GStreamer/OpenCV helper probes the front camera at a low duty cycle and this
+daemon holds a DMS ScreenSaver idle inhibitor only while a face is seen.  It
+fails closed when the session is locked, the panel is blanked, or the camera
+is unavailable.
+"""
+import json
+import os
+import pwd
+import shlex
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+try:
+    import dbus
+except Exception as exc:  # pragma: no cover - reported by systemd journal
+    print(f"tb522fu-gaze-awake: python dbus unavailable: {exc}", flush=True)
+    sys.exit(1)
+
+USER = pwd.getpwuid(os.getuid()).pw_name
+RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+SESSION_ENV = os.environ.copy()
+SESSION_ENV.setdefault("XDG_RUNTIME_DIR", RUNTIME_DIR)
+SESSION_ENV.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={RUNTIME_DIR}/bus")
+SESSION_ENV.setdefault("HOME", pwd.getpwuid(os.getuid()).pw_dir)
+
+PROBE_CMD = shlex.split(os.environ.get("LENOVO_ATTENTION_PROBE_CMD", "/usr/local/libexec/tb522fu-face-presence"))
+DMS_CMD = shlex.split(os.environ.get("LENOVO_ATTENTION_DMS_CMD", "/usr/bin/dms ipc call lock status"))
+BACKLIGHT = Path(os.environ.get("LENOVO_ATTENTION_BACKLIGHT",
+                                "/sys/class/backlight/ktz8866-backlight/actual_brightness"))
+SCAN_INTERVAL = max(2.0, float(os.environ.get("LENOVO_ATTENTION_INTERVAL", "4")))
+NO_FACE_SLEEP = max(2.0, float(os.environ.get("LENOVO_ATTENTION_NO_FACE_SLEEP", "6")))
+MISS_LIMIT = max(1, int(os.environ.get("LENOVO_ATTENTION_MISS_LIMIT", "2")))
+PROBE_TIMEOUT = max(2.0, float(os.environ.get("LENOVO_ATTENTION_PROBE_TIMEOUT", "5")))
+
+stop_requested = False
+
+
+def log(message):
+    try:
+        print(f"tb522fu-gaze-awake: {message}", flush=True)
+    except Exception:
+        pass
+
+
+def _run(command, timeout=2.0):
+    try:
+        return subprocess.run(command, capture_output=True, text=True,
+                              timeout=timeout, env=SESSION_ENV)
+    except Exception:
+        return None
+
+
+def display_on():
+    try:
+        return int(BACKLIGHT.read_text().strip()) > 1
+    except Exception:
+        # No backlight node (e.g. test environment): do not block startup.
+        return True
+
+
+def dms_lock_state():
+    proc = _run(DMS_CMD, timeout=2.5)
+    if proc is None or proc.returncode != 0:
+        return None
+    text = proc.stdout.strip()
+    start = text.find("{")
+    if start < 0:
+        return None
+    try:
+        return json.loads(text[start:])
+    except Exception:
+        return None
+
+
+def session_allowed():
+    if stop_requested:
+        return False
+    state = dms_lock_state()
+    if state is None:
+        # Fail closed if DMS cannot confirm the lock state.
+        return False
+    if state.get("sessionLockLocked") or state.get("loginctlLocked") or state.get("panelBlanked"):
+        return False
+    return display_on()
+
+
+class ScreenSaverInhibitor:
+    def __init__(self):
+        self.bus = None
+        self.iface = None
+        self.cookie = None
+
+    def _connect(self):
+        if self.iface is not None:
+            return True
+        try:
+            self.bus = dbus.SessionBus()
+            obj = self.bus.get_object("org.freedesktop.ScreenSaver", "/ScreenSaver")
+            self.iface = dbus.Interface(obj, "org.freedesktop.ScreenSaver")
+            return True
+        except Exception:
+            self.bus = None
+            self.iface = None
+            return False
+
+    def acquire(self):
+        if self.cookie is not None:
+            return True
+        if not self._connect():
+            return False
+        try:
+            self.cookie = dbus.UInt32(self.iface.Inhibit("lenovoExtras", "注视不息屏"))
+            return True
+        except Exception:
+            self.cookie = None
+            self.iface = None
+            self.bus = None
+            return False
+
+    def release(self):
+        if self.cookie is None:
+            return
+        try:
+            self.iface.UnInhibit(self.cookie)
+        except Exception:
+            pass
+        self.cookie = None
+        self.iface = None
+        self.bus = None
+
+
+def scan_once():
+    try:
+        proc = subprocess.Popen(PROBE_CMD, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, env=SESSION_ENV,
+                                start_new_session=True)
+    except Exception as exc:
+        log(f"cannot spawn face probe: {exc}")
+        return False
+    start = time.monotonic()
+    while proc.poll() is None:
+        if stop_requested or not session_allowed() or time.monotonic() - start > PROBE_TIMEOUT:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except Exception:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=2)
+                except Exception:
+                    pass
+            return None
+        time.sleep(0.5)
+    return proc.returncode == 0
+
+
+def wait_while_active(seconds):
+    end = time.monotonic() + seconds
+    while not stop_requested:
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            return True
+        if not session_allowed():
+            return False
+        time.sleep(min(0.75, remaining))
+    return False
+
+
+def handle_signal(_sig, _frame):
+    global stop_requested
+    stop_requested = True
+
+
+def main():
+    signal.signal(signal.SIGTERM, handle_signal)
+    signal.signal(signal.SIGINT, handle_signal)
+    inhibitor = ScreenSaverInhibitor()
+    misses = 0
+    held = False
+    log("started")
+    try:
+        while not stop_requested:
+            if not session_allowed():
+                if held:
+                    inhibitor.release()
+                    held = False
+                    log("inhibitor released (session locked or panel off)")
+                misses = 0
+                time.sleep(1.5)
+                continue
+
+            matched = scan_once()
+            if matched is None:
+                # Interrupted by lock/stop/timeout; re-evaluate promptly.
+                if stop_requested:
+                    break
+                if not session_allowed() and held:
+                    inhibitor.release()
+                    held = False
+                    misses = 0
+                time.sleep(1.0)
+                continue
+
+            if matched:
+                misses = 0
+                if not held:
+                    held = inhibitor.acquire()
+                    if held:
+                        log("face present; idle inhibitor acquired")
+                    else:
+                        log("face present, but ScreenSaver inhibitor failed")
+                if not wait_while_active(SCAN_INTERVAL) and held:
+                    inhibitor.release()
+                    held = False
+                    misses = 0
+                    log("inhibitor released (session locked or panel off)")
+            else:
+                misses += 1
+                if misses >= MISS_LIMIT and held:
+                    inhibitor.release()
+                    held = False
+                    log("face absent; idle inhibitor released")
+                if not wait_while_active(NO_FACE_SLEEP) and held:
+                    inhibitor.release()
+                    held = False
+                    misses = 0
+                    log("inhibitor released (session locked or panel off)")
+    finally:
+        inhibitor.release()
+        log("stopped")
+
+
+if __name__ == "__main__":
+    main()

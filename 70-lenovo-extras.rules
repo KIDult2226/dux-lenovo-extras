@@ -6,3 +6,8 @@ SUBSYSTEM=="leds", KERNEL=="aw22127*", ACTION=="add|change", RUN+="/bin/chgrp wh
 SUBSYSTEM=="leds", KERNEL=="aw22127*", ACTION=="add|change", RUN+="/bin/chmod 0664 /sys%p/brightness /sys%p/max_brightness /sys%p/multi_intensity /sys%p/rotation /sys%p/cycle /sys%p/zone_colors"
 SUBSYSTEM=="leds", KERNEL=="*flash*", ACTION=="add|change", RUN+="/bin/chgrp wheel /sys%p/brightness /sys%p/max_brightness /sys%p/flash_strobe /sys%p/flash_timeout /sys%p/flash_fault"
 SUBSYSTEM=="leds", KERNEL=="*flash*", ACTION=="add|change", RUN+="/bin/chmod 0664 /sys%p/brightness /sys%p/max_brightness /sys%p/flash_strobe /sys%p/flash_timeout /sys%p/flash_fault"
+# NVT touch double-tap switch for the Lenovo extras helper.
+ACTION=="add|change", SUBSYSTEM=="spi", KERNEL=="spi0.0", RUN+="/bin/chgrp wheel /sys%p/double_tap"
+ACTION=="add|change", SUBSYSTEM=="spi", KERNEL=="spi0.0", RUN+="/bin/chmod 0664 /sys%p/double_tap"
+ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="NVTCapacitiveTouchScreen", RUN+="/bin/chgrp wheel /sys/bus/spi/devices/spi0.0/double_tap"
+ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="NVTCapacitiveTouchScreen", RUN+="/bin/chmod 0664 /sys/bus/spi/devices/spi0.0/double_tap"

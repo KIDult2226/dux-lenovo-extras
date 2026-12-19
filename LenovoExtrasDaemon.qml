@@ -24,6 +24,9 @@ PluginComponent {
     property string baseRingColor: "#00ffcc"
     property string baseRingEffect: "steady"
     property int baseRingBrightness: 180
+    property bool attentionEnabled: false
+    property bool doubleTapEnabled: true
+    property string appliedFeaturesKey: ""
 
     property bool notificationsSeeded: false
     property var seenWrappers: []
@@ -52,6 +55,19 @@ PluginComponent {
         baseRingEffect = String(loadSetting("ringEffect", "steady"));
         const rawBrightness = Number(loadSetting("ringBrightness", 180));
         baseRingBrightness = isNaN(rawBrightness) ? 180 : Math.max(0, Math.min(255, Math.round(rawBrightness)));
+        attentionEnabled = !!loadSetting("attentionEnabled", false);
+        doubleTapEnabled = !!loadSetting("doubleTapEnabled", true);
+    }
+
+    function applyFeatureSettings() {
+        if (!pluginService || !pluginId)
+            return;
+        const key = (attentionEnabled ? "1" : "0") + "|" + (doubleTapEnabled ? "1" : "0");
+        if (key === appliedFeaturesKey)
+            return;
+        appliedFeaturesKey = key;
+        Quickshell.execDetached([ctlPath, "attention", "apply", attentionEnabled ? "1" : "0"]);
+        Quickshell.execDetached([ctlPath, "double-tap", "apply", doubleTapEnabled ? "1" : "0"]);
     }
 
     function runPattern(effect, ms, brightness, colors) {
@@ -161,6 +177,7 @@ PluginComponent {
 
     function tick() {
         refreshSettings();
+        applyFeatureSettings();
         const now = Date.now();
         checkNotifications();
         if (!baseRingEnabled) {

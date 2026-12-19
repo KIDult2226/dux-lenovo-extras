@@ -9,6 +9,7 @@ import glob
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -100,6 +101,65 @@ def find_torch():
         return None
     p = candidates[0]
     return {"led": p, "brightness": p / "brightness"}
+
+
+def find_double_tap():
+    candidates = sorted(glob.glob("/sys/bus/spi/devices/*/double_tap"))
+    return Path(candidates[0]) if candidates else None
+
+
+def double_tap_set(enable):
+    node = find_double_tap()
+    if node is None:
+        raise RuntimeError("未检测到触摸屏双击亮屏节点(需要支持手势的 loom10+ 内核)")
+    write_attr(node, "1" if enable else "0")
+    if read_attr(node) != ("1" if enable else "0"):
+        raise RuntimeError("触摸屏双击亮屏设置未生效")
+
+
+ATTENTION_UNIT = "tb522fu-gaze-awake.service"
+ATTENTION_SCRIPT = Path("/usr/local/libexec/tb522fu-gaze-awake")
+ATTENTION_UNIT_FILE = Path("/usr/lib/systemd/user") / ATTENTION_UNIT
+
+
+def _session_env():
+    env = os.environ.copy()
+    runtime = env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    env.setdefault("XDG_RUNTIME_DIR", runtime)
+    env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={runtime}/bus")
+    return env
+
+
+def _systemctl_user(*args):
+    return subprocess.run(
+        ["systemctl", "--user", *args],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        env=_session_env(),
+    )
+
+
+def attention_available():
+    return ATTENTION_SCRIPT.exists() and ATTENTION_UNIT_FILE.exists()
+
+
+def attention_active():
+    if not attention_available():
+        return False
+    try:
+        proc = _systemctl_user("is-active", ATTENTION_UNIT)
+    except Exception:
+        return False
+    return proc.returncode == 0 and proc.stdout.strip() == "active"
+
+
+def attention_apply(enable):
+    if not attention_available():
+        raise RuntimeError("注视不息屏服务未安装")
+    proc = _systemctl_user("start" if enable else "stop", ATTENTION_UNIT)
+    if proc.returncode != 0:
+        raise RuntimeError((proc.stderr or proc.stdout or "systemctl --user 操作失败").strip())
 
 
 def normalize_color(value):
@@ -245,6 +305,8 @@ def status():
         "keyboard": {"available": False},
         "ring": {"available": False},
         "torch": {"available": False},
+        "double_tap": {"available": False},
+        "attention": {"available": False},
     }
     kb = find_keyboard()
     if kb is not None:
@@ -284,6 +346,20 @@ def status():
             }
         except Exception as e:  # noqa: BLE001
             result["torch"] = {"available": False, "error": str(e)}
+    double_tap = find_double_tap()
+    if double_tap is not None:
+        try:
+            result["double_tap"] = {
+                "available": True,
+                "enabled": read_attr(double_tap) == "1",
+            }
+        except Exception as e:  # noqa: BLE001
+            result["double_tap"] = {"available": False, "error": str(e)}
+    if attention_available():
+        result["attention"] = {
+            "available": True,
+            "active": attention_active(),
+        }
     return result
 
 
@@ -295,7 +371,9 @@ def main(argv):
             "       lenovo-extras-ctl ring apply <RRGGBB> <steady|rotation|cycle> <0-255>\n"
             "       lenovo-extras-ctl ring pattern <steady|rotation|cycle> <ms> <0-255> <RRGGBB>...\n"
             "       lenovo-extras-ctl torch set <0-255>\n"
-            "       lenovo-extras-ctl torch level <1-5>"
+            "       lenovo-extras-ctl torch level <1-5>\n"
+            "       lenovo-extras-ctl double-tap apply <0|1>\n"
+            "       lenovo-extras-ctl attention apply <0|1>"
         )
         return 0
     cmd = argv[1]
@@ -312,6 +390,10 @@ def main(argv):
             torch_set(argv[3])
         elif cmd == "torch" and len(argv) == 4 and argv[2] == "level":
             torch_set_level(argv[3])
+        elif cmd == "double-tap" and len(argv) == 4 and argv[2] == "apply":
+            double_tap_set(argv[3] == "1")
+        elif cmd == "attention" and len(argv) == 4 and argv[2] == "apply":
+            attention_apply(argv[3] == "1")
         else:
             return fail("invalid arguments (use --help)")
     except Exception as e:  # noqa: BLE001 - surface a clean error to the Dux UI
