@@ -9,7 +9,7 @@ Lenovo Y900 (TB522FU / SM8750) 的独立 Dux 插件、设置页与 Control Cente
   - 自动化:`充电时按电量显示颜色`(低于20%红、20-49%橙、50-79%蓝、80%以上绿,慢速呼吸);`通知到达时闪灯提示`(来电红、微信绿、QQ 青蓝、Telegram 蓝、短信绿、其他暖白,6 秒快速旋转);默认在勿扰模式下也闪灯,可在设置页关闭"勿扰模式下也闪灯"以遵循 Dux 勿扰。
 - **后置闪光灯**: PM8550 4 通道闪光灯(源 1+4);Control Center 手电筒瓦片,单点开关、长按选择原厂 5 档亮度(`torchStrengthMaxLevel=5`,20%-100%,对应约 100-500 mA)。
 - **注视不息屏**: 解锁且亮屏时,由 `tb522fu-face-presence` 用前摄 + OpenCV YuNet 人脸检测周期检查用户在屏前,存在时通过 DMS `org.freedesktop.ScreenSaver` 持有的独立 inhibitor 抑制息屏;离开、锁屏、面板熄灭或相机占用时自动释放。Linux 没有原厂 AON/Tobii 眼动接口,这是前摄人脸近似实现,默认关闭。
-- **双击亮屏**: 内核 NVT 触控驱动在面板关闭时进入 gesture mode(`0x13`),检测到双击后发送 `KEY_WAKEUP` 唤醒 DMS/合成器;`double_tap` sysfs 开关由设置页/daemon 应用,默认开启。
+- **双击亮屏**: 内核 NVT 触控驱动在面板关闭时保持正常扫描,由驱动软件识别约 600ms 内两次触摸并发送 `KEY_WAKEUP` 唤醒 DMS/合成器;`double_tap` sysfs 开关由设置页/daemon 应用,默认开启。低功耗 NVT `0x13` 固件手势路径需要面板 DCS sleep,当前 BOE 无复位脚保留供电方案下唤醒物理画面仍不可靠,已回退。
 
 设置页入口: Dux Settings -> Plugins -> `联想附加功能`(`plugin id: lenovoExtras`)。后续 Lenovo 硬件补充直接在 `LenovoExtrasSettings.qml` 的新增分区与 `lenovo-extras-ctl` 的新子命令中扩展。
 
@@ -66,4 +66,4 @@ lenovo-extras-ctl attention apply <0|1>
 - 灯环驱动使用 Awinic AW22127 的命令协议,不重写原厂 `aw22xxx_fw.bin`;首次打开需要内核已经成功 probe `aw22127:rgb:indicator`。
 - 后置闪光灯 torch 总电流上限 500 mA;5 档亮度按原厂后置主摄 `torchStrengthMaxLevel=5` 线性映射(1 档≈100 mA … 5 档≈500 mA);相机 HAL 的 strobe 后续可继续接入同一 helper/设置框架。
 - `注视不息屏` 是 Linux 前摄 YuNet 近似,不是原厂 AON/Tobii 眼动:启用后每约 4–6 秒打开前摄一次,仅在解锁/亮屏时工作;锁屏、背光/面板关闭或相机被其他程序占用时会释放 inhibitor。使用 `org.freedesktop.ScreenSaver.Inhibit` 独立 cookie,不会覆盖 DMS 控制中心的全局 Idle Inhibitor 开关。
-- `双击亮屏` 依赖内核在面板关闭时保留触控 IRQ 并发送 NVT `0x13` gesture 命令;检测到双击后发送 `KEY_WAKEUP`,由 niri idle/DMS 唤醒屏幕。设置页开关持久化在 DMS plugin settings,daemon 登录后应用。
+- `双击亮屏` 使用内核软件双击检测(面板关闭时保持触控扫描,约 600ms 内两次触摸后发送 `KEY_WAKEUP`,由 niri idle/DMS 唤醒屏幕)。该方案比原厂 `0x13` 低功耗 gesture 更耗电但物理显示恢复可靠。设置页开关持久化在 DMS plugin settings,daemon 登录后应用。
