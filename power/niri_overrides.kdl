@@ -1,0 +1,16 @@
+input {
+    disable-power-key-handling
+}
+debug {
+    keep-laptop-panel-on-when-lid-is-closed
+}
+switch-events {
+    lid-close { spawn "/usr/local/libexec/tb522fu-greeter-light" "cover"; }
+    lid-open  { spawn "/usr/local/libexec/tb522fu-greeter-light" "resume"; }
+}
+binds {
+    XF86PowerOff repeat=false allow-inhibiting=false { spawn "/usr/local/libexec/tb522fu-greeter-light" "toggle"; }
+    XF86WakeUp repeat=false allow-inhibiting=false { spawn "/usr/local/libexec/tb522fu-greeter-light" "resume"; }
+}
+spawn-at-startup "/usr/local/libexec/tb522fu-greeter-light" "handoff"
+spawn-at-startup "swayidle" "-w" "timeout" "120" "/usr/local/libexec/tb522fu-greeter-light idle" "resume" "/usr/local/libexec/tb522fu-greeter-light resume"

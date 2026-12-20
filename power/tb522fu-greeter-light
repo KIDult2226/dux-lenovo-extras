@@ -1,0 +1,104 @@
+#!/usr/bin/python3
+"""Greeter display power. Keep cover blanking independent of gesture sleep."""
+import fcntl
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+import dbus
+
+from tb522fu_display import gesture_sleep, monitor_power
+
+LOGIN = 'org.freedesktop.login1'
+PROPS = 'org.freedesktop.DBus.Properties'
+PANEL = 'ktz8866-backlight'
+BACKLIGHT = Path('/sys/class/backlight') / PANEL
+
+
+def lid_closed(manager, devices=Path('/sys/bus/serial/devices')):
+    # logind and niri receive the switch event independently. Prefer its producer.
+    for stats in devices.glob('*/statistics'):
+        try:
+            match = re.search(r'\blid_closed=([01])\b', stats.read_text())
+        except OSError:
+            continue
+        if match:
+            return match[1] == '1'
+    return bool(dbus.Interface(manager, PROPS).Get(LOGIN + '.Manager', 'LidClosed'))
+
+
+def desired_level(action, closed, level, saved, just_resumed):
+    if closed:
+        return 0 if level > 1 else None
+    if action == 'cover' or (action in ('toggle', 'idle') and just_resumed):
+        return None
+    if level > 1:
+        return 0 if action in ('idle', 'toggle') else None
+    if action in ('handoff', 'resume', 'toggle'):
+        # A different UID may have blanked the panel. Never read another UID's state.
+        return saved if 1 < saved <= 4095 else 331
+    return None
+
+
+def read_number(path, convert):
+    try:
+        return convert(path.read_text())
+    except (FileNotFoundError, ValueError):
+        # A killed greeter may have left an empty file in this runtime directory.
+        return 0
+
+
+def main(action):
+    requested = time.monotonic()
+    root = Path(os.environ['XDG_RUNTIME_DIR'])
+    state = root / 'greeter-backlight.saved'
+    resumed = root / 'greeter-backlight.resumed'
+    bus = dbus.SystemBus()
+    manager = bus.get_object(LOGIN, '/org/freedesktop/login1')
+    path = dbus.Interface(manager, LOGIN + '.Manager').GetSession(os.environ['XDG_SESSION_ID'])
+    obj = bus.get_object(LOGIN, path)
+    with (root / 'greeter-backlight.lock').open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        props = dbus.Interface(obj, PROPS).GetAll(LOGIN + '.Session')
+        if not (props['Class'] == 'greeter' and props['Seat'][0] == 'seat0' and
+                props['Active'] and not props['Remote'] and props['User'][0] == os.getuid()):
+            return
+        closed = lid_closed(manager)
+        level = int((BACKLIGHT / 'brightness').read_text())
+        target = desired_level(action, closed, level, read_number(state, int),
+                               requested - read_number(resumed, float) < .35)
+        if target is None:
+            return
+        control = dbus.Interface(obj, LOGIN + '.Session')
+        if not target:
+            state.write_text(str(level))
+            # Keep a zero target until the wake binding runs. niri powers the
+            # output on *before* dispatching the same key to this helper.
+            control.SetBrightness('backlight', PANEL, dbus.UInt32(0), timeout=2)
+            if not closed and gesture_sleep():
+                try:
+                    monitor_power(False)
+                    if action == 'toggle':
+                        # Arm the existing idle client's resume hook now, not
+                        # 120 seconds later. Its idle action sees level zero.
+                        # niri is already off, so key-up cannot wake it.
+                        subprocess.run(['pkill', '-USR1', '-u', str(os.getuid()), '-f',
+                                        r'^(/usr/bin/)?swayidle .* /usr/local/libexec/tb522fu-greeter-light resume$'],
+                                       check=True, timeout=2)
+                except (OSError, subprocess.SubprocessError):
+                    monitor_power(True)
+                    control.SetBrightness('backlight', PANEL, dbus.UInt32(level), timeout=2)
+                    state.unlink(missing_ok=True)
+                    raise
+        else:
+            monitor_power(True)
+            control.SetBrightness('backlight', PANEL, dbus.UInt32(target), timeout=2)
+            state.unlink(missing_ok=True)
+            resumed.write_text(str(time.monotonic()))
+
+
+if __name__ == '__main__':
+    main(sys.argv[1])

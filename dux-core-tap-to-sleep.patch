@@ -1,0 +1,695 @@
+diff --git a/quickshell/Modules/Lock/Lock.qml b/quickshell/Modules/Lock/Lock.qml
+index 23a4fb5b3..cb10d15b6 100644
+--- a/quickshell/Modules/Lock/Lock.qml
++++ b/quickshell/Modules/Lock/Lock.qml
+@@ -16,14 +16,80 @@ Scope {
+     property string sharedPasswordBuffer: ""
+     property bool inputRevealed: false
+     property bool shouldLock: false
++    property bool panelBlanked: false
++    property string sleepScreen: ""
++    property point sleepPoint
++    property real sleepProgress: 0
++
++    function sleepAt(screenName: string, nx: real, ny: real) {
++        if (!screenName || sleepScreen || blankProcess.running || panelBlanked || IdleService.monitorsOff || powerOffFadeTimer.running)
++            return;
++        if (pendingLock || lockRetryPending || sharedPam.unlockInProgress || (shouldLock && !sessionLock.secure))
++            return;
++        if (SettingsData.customPowerActionLock?.length > 0 || (SessionService.loginctlAvailable && !SessionService.active))
++            return;
++
++        sleepPoint = Qt.point(nx, ny);
++        sleepScreen = screenName;
++        if (sessionLock.secure)
++            startSleepFade();
++        else
++            lock();
++    }
++
++    function startSleepFade() {
++        if (Theme.reduceMotion)
++            finishSleepFade();
++        else
++            sleepFade.restart();
++    }
++
++    function finishSleepFade() {
++        // The power service rechecks the secure lock and lid. Never toggle a dark panel back on.
++        if (!sleepScreen || !shouldLock || !sessionLock.secure || panelBlanked || sharedPam.unlockInProgress) {
++            resetSleepFade();
++            return;
++        }
++        blankProcess.running = true;
++    }
++
++    function resetSleepFade() {
++        sleepFade.stop();
++        sleepScreen = "";
++        sleepProgress = 0;
++    }
++
++    NumberAnimation {
++        id: sleepFade
++        target: root
++        property: "sleepProgress"
++        from: 0
++        to: 1
++        duration: Theme.expressiveDurations.expressiveSlowEffects
++        easing.type: Easing.InOutQuad
++        onFinished: root.finishSleepFade()
++    }
++
++    Process {
++        id: blankProcess
++        command: [IdleService.panelCommand, "idle"]
++        onRunningChanged: {
++            if (!running)
++                root.resetSleepFade();
++        }
++    }
+ 
+     onSharedPasswordBufferChanged: {
++        if (sleepFade.running && sharedPasswordBuffer.length)
++            resetSleepFade();
+         if (!powerOffFadeTimer.running)
+             return;
+         cancelPowerOffFade();
+     }
+ 
+     onShouldLockChanged: {
++        if (!shouldLock)
++            resetSleepFade();
+         inputRevealed = false;
+         IdleService.isShellLocked = shouldLock;
+     }
+@@ -50,9 +116,7 @@ Scope {
+     }
+ 
+     function applyMonitorsOff() {
+-        IdleService.monitorsOff = true;
+-        CompositorService.powerOffMonitors();
+-        dpmsReapplyTimer.start();
++        IdleService.requestMonitorOff();
+     }
+ 
+     function resetPowerOffFade() {
+@@ -74,7 +138,7 @@ Scope {
+         return (Date.now() / 1000 - authTime) < 120;
+     }
+ 
+-    // On this panel a black backlight leaves both DSI outputs scanning out.
++    // Restore the biometric gate even if the shell restarted while blanked.
+     FileView {
+         id: initialBacklight
+         path: "/sys/class/backlight/ktz8866-backlight/brightness"
+@@ -84,7 +148,7 @@ Scope {
+ 
+     Component.onCompleted: {
+         const level = initialBacklight.text().trim();
+-        sharedPam.panelBlanked = level !== "" && Number(level) <= 1;
++        panelBlanked = level !== "" && Number(level) <= 1;
+         IdleService.lockComponent = this;
+         IdleService.isSessionLockSecure = sessionLock.secure;
+         if (SettingsData.lockAtStartup && !freshGreeterLogin()) {
+@@ -284,6 +348,8 @@ Scope {
+ 
+     Pam {
+         id: sharedPam
++        // Suspend biometrics immediately, without telling idle logic the display is already off.
++        panelBlanked: root.panelBlanked || root.sleepScreen !== ""
+         lockSecured: root.shouldLock && sessionLock.secure
+         buffer: root.sharedPasswordBuffer
+         onUnlockRequested: root.unlock()
+@@ -341,6 +407,19 @@ Scope {
+                 }
+             }
+ 
++            Loader {
++                anchors.fill: parent
++                active: root.sleepScreen !== "" && root.sleepScreen === lockSurface.currentScreenName && sessionLock.secure && !Theme.reduceMotion
++                sourceComponent: TapSleepScrim {
++                    origin: root.sleepPoint
++                    progress: root.sleepProgress
++                    onCancelled: {
++                        if (sleepFade.running)
++                            root.resetSleepFade();
++                    }
++                }
++            }
++
+             Rectangle {
+                 anchors.fill: parent
+                 color: "black"
+@@ -389,13 +468,17 @@ Scope {
+         function onSecureChanged() {
+             IdleService.isSessionLockSecure = sessionLock.secure;
+             notifyLockedHint(sessionLock.secure);
+-            if (!sessionLock.secure)
++            if (!sessionLock.secure) {
++                root.resetSleepFade();
+                 return;
++            }
+             SessionService.onSessionLockSecured();
+             IdleService.dismissFadeToLock();
+             lockRetryAttempts = 0;
+             pendingLock = false;
+-            if (lockPowerOffArmed && powerOffOnLock)
++            if (root.sleepScreen)
++                root.startSleepFade();
++            else if (lockPowerOffArmed && powerOffOnLock)
+                 beginPowerOff();
+             lockPowerOffArmed = false;
+         }
+@@ -403,6 +486,7 @@ Scope {
+         function onLockedChanged() {
+             if (sessionLock.locked)
+                 return;
++            root.resetSleepFade();
+             if (shouldLock && (IdleService.monitorsOff || lockPowerOffArmed || IdleService.lockPowerOffRequested))
+                 return;
+             resetPowerOffFade();
+@@ -428,7 +512,11 @@ Scope {
+         }
+ 
+         function setPanelBlanked(blanked: bool): bool {
+-            sharedPam.panelBlanked = blanked;
++            root.panelBlanked = blanked;
++            if (!blanked || sleepFade.running)
++                root.resetSleepFade();
++            if (!blanked)
++                root.resetPowerOffFade();
+             return true;
+         }
+ 
+@@ -463,7 +551,7 @@ Scope {
+                 shouldLock: root.shouldLock,
+                 sessionLockLocked: sessionLock.locked,
+                 sessionLockSecure: sessionLock.secure,
+-                panelBlanked: sharedPam.panelBlanked,
++                panelBlanked: root.panelBlanked,
+                 lockRetryAttempts: root.lockRetryAttempts,
+                 lockInitiatedLocally: root.lockInitiatedLocally,
+                 pendingLock: root.pendingLock,
+@@ -517,11 +605,4 @@ Scope {
+             root.lockRetryPending = false;
+         }
+     }
+-
+-    Timer {
+-        id: dpmsReapplyTimer
+-        interval: Timing.settleShort
+-        repeat: false
+-        onTriggered: IdleService.reapplyDpmsIfNeeded()
+-    }
+ }
+diff --git a/quickshell/Modules/Lock/LockScreenContent.qml b/quickshell/Modules/Lock/LockScreenContent.qml
+index e0f383a24..d064bd7b1 100644
+--- a/quickshell/Modules/Lock/LockScreenContent.qml
++++ b/quickshell/Modules/Lock/LockScreenContent.qml
+@@ -6,6 +6,7 @@ import qs.Common
+ import qs.Modals
+ import qs.Modules.Plugins
+ import qs.Services
++import qs.Widgets
+ import qs.DCommon.Session
+ 
+ FocusScope {
+@@ -32,6 +33,22 @@ FocusScope {
+     readonly property Item backgroundItem: background
+     readonly property bool backgroundReady: background.ready
+     readonly property string backgroundKey: background.renderKey
++    readonly property bool blankTapReady: !demoMode && !greeterPreview && !unlocking && !powerMenu.isVisible && !switchUserPicker.shouldBeVisible && sessionLock?.secure === true && IdleService.isShellLocked && IdleService.canTapToSleep && visible && enabled && opacity > 0
++
++    function pointOnLockWidget(x, y) {
++        const children = widgetLayer.children;
++        for (let i = 0; i < children.length; ++i) {
++            const child = children[i];
++            if (!child || typeof child.instanceId !== "string" || child.instanceId === "" || !child.visible)
++                continue;
++            const p = child.mapFromItem(root, x, y);
++            if (child.contains(p) && (child.widgetContent?.coversLockPoint?.(p) ?? true))
++                return true;
++        }
++        if (authWidget && authWidget.pointOnLockTransient(x, y))
++            return true;
++        return false;
++    }
+ 
+     signal unlockRequested
+     signal passwordEdited(string text)
+@@ -143,6 +160,12 @@ FocusScope {
+         screenName: root.screenName
+     }
+ 
++    BlankDoubleTap {
++        enabled: root.blankTapReady
++        acceptPoint: (x, y) => !root.pointOnLockWidget(x, y)
++        onDoubleTap: (nx, ny) => IdleService.lockComponent.sleepAt(root.screenName, nx, ny)
++    }
++
+     Keys.onPressed: event => {
+         if (widgetLayer.handleKey(event)) {
+             event.accepted = true;
+diff --git a/quickshell/Modules/Lock/TapSleepScrim.qml b/quickshell/Modules/Lock/TapSleepScrim.qml
+new file mode 100644
+index 000000000..0c9042532
+--- /dev/null
++++ b/quickshell/Modules/Lock/TapSleepScrim.qml
+@@ -0,0 +1,52 @@
++pragma ComponentBehavior: Bound
++
++import QtQuick
++import QtQuick.Shapes
++
++Item {
++    id: scrim
++
++    required property point origin
++    required property real progress
++    signal cancelled
++
++    readonly property real cx: origin.x * width
++    readonly property real cy: origin.y * height
++    readonly property real reach: Math.hypot(Math.max(cx, width - cx), Math.max(cy, height - cy))
++
++    // Keep the gradient stops fixed; only the radius changes during the sweep.
++    Shape {
++        anchors.fill: parent
++        opacity: Math.min(1, scrim.progress * 4)
++        ShapePath {
++            strokeWidth: -1
++            fillGradient: RadialGradient {
++                centerX: scrim.cx
++                centerY: scrim.cy
++                focalX: centerX
++                focalY: centerY
++                centerRadius: Math.max(1, scrim.reach * (1 - scrim.progress) * 1.3)
++                GradientStop { position: 0; color: "transparent" }
++                GradientStop { position: 0.45; color: "transparent" }
++                GradientStop { position: 1; color: "black" }
++            }
++            PathRectangle {
++                width: scrim.width
++                height: scrim.height
++            }
++        }
++    }
++
++    Rectangle {
++        anchors.fill: parent
++        color: "black"
++        opacity: Math.max(0, (scrim.progress - 0.8) * 5)
++    }
++
++    MouseArea {
++        anchors.fill: parent
++        acceptedButtons: Qt.AllButtons
++        onPressed: scrim.cancelled()
++        onWheel: scrim.cancelled()
++    }
++}
+diff --git a/quickshell/Modules/Lock/Widgets/LockAuthWidget.qml b/quickshell/Modules/Lock/Widgets/LockAuthWidget.qml
+index 9dd6ae0ec..e8a873a7e 100644
+--- a/quickshell/Modules/Lock/Widgets/LockAuthWidget.qml
++++ b/quickshell/Modules/Lock/Widgets/LockAuthWidget.qml
+@@ -81,6 +81,29 @@ Item {
+         passwordField.forceActiveFocus();
+     }
+ 
++    function pointOnLockTransient(x, y) {
++        if (!lockHost)
++            return false;
++        const visibleOnLock = item => {
++            if (!item)
++                return false;
++            for (let node = item; node; node = node.parent) {
++                if (!node.visible || node.opacity <= 0)
++                    return false;
++                if (node === lockHost)
++                    return true;
++            }
++            return false;
++        };
++        const hits = item => {
++            if (!visibleOnLock(item))
++                return false;
++            const p = item.mapFromItem(lockHost, x, y);
++            return p.x >= 0 && p.y >= 0 && p.x < item.width && p.y < item.height;
++        };
++        return hits(authFeedbackText) || hits(capsLockRow) || hits(keyboardController.keyboard);
++    }
++
+     function currentAuthFeedbackText() {
+         if (!pam)
+             return "";
+diff --git a/quickshell/Modules/Lock/Widgets/LockNotificationsWidget.qml b/quickshell/Modules/Lock/Widgets/LockNotificationsWidget.qml
+index 50da0b2b5..bba7664b5 100644
+--- a/quickshell/Modules/Lock/Widgets/LockNotificationsWidget.qml
++++ b/quickshell/Modules/Lock/Widgets/LockNotificationsWidget.qml
+@@ -57,6 +57,15 @@ Item {
+     implicitHeight: hasNotifications || editPlaceholder ? contentLoader.implicitHeight : 0
+     clip: true
+ 
++    // The layout reserves a slot even when the last notification has gone.
++    function coversLockPoint(point) {
++        const target = contentLoader.item?.tapTarget;
++        if (!target?.visible)
++            return false;
++        const p = target.mapFromItem(root, point);
++        return chips ? target.childAt(p.x, p.y) !== null : target.contains(p);
++    }
++
+     Loader {
+         id: contentLoader
+         anchors.fill: parent
+@@ -92,6 +101,7 @@ Item {
+ 
+         Item {
+             id: chipHost
++            readonly property alias tapTarget: chipRow
+ 
+             property int fitCount: root.visibleGroups.length
+             // One width for every app chip keeps the row symmetric about the centre whatever the label lengths.
+@@ -229,6 +239,7 @@ Item {
+         id: countOnlyComponent
+ 
+         Item {
++            readonly property alias tapTarget: countPill
+             implicitWidth: countPill.width
+             implicitHeight: countPill.height
+ 
+@@ -273,10 +284,12 @@ Item {
+         id: notificationListComponent
+ 
+         Item {
++            readonly property alias tapTarget: cardViewport
+             implicitWidth: LockMetrics.notificationCardWidth
+             implicitHeight: Math.min(notificationColumn.implicitHeight, LockMetrics.notificationMaxHeight)
+ 
+             ClippingRectangle {
++                id: cardViewport
+                 anchors.centerIn: parent
+                 width: parent.width
+                 height: Math.min(notificationColumn.implicitHeight, parent.height)
+diff --git a/quickshell/Modules/Plugins/DesktopPluginWrapper.qml b/quickshell/Modules/Plugins/DesktopPluginWrapper.qml
+index 8c5fb1415..f768e7e71 100644
+--- a/quickshell/Modules/Plugins/DesktopPluginWrapper.qml
++++ b/quickshell/Modules/Plugins/DesktopPluginWrapper.qml
+@@ -35,7 +35,19 @@ Item {
+         DesktopWidgetRegistry.pendingRestores = Math.max(0, DesktopWidgetRegistry.pendingRestores - 1);
+     }
+ 
+-    Component.onDestruction: settlePendingFrame()
++    Component.onCompleted: DesktopWidgetRegistry.desktopSurfaces.add(root)
++    Component.onDestruction: {
++        DesktopWidgetRegistry.desktopSurfaces.delete(root);
++        settlePendingFrame();
++    }
++
++    function coversPoint(x, y) {
++        if (!widgetWindow.visible)
++            return false;
++        const left = widgetWindow.WlrLayershell.margins.left;
++        const top = widgetWindow.WlrLayershell.margins.top;
++        return x >= left && y >= top && x < left + widgetWindow.width && y < top + widgetWindow.height;
++    }
+ 
+     onContentShowingChanged: {
+         if (contentShowing) {
+diff --git a/quickshell/Modules/Plugins/WidgetEditItem.qml b/quickshell/Modules/Plugins/WidgetEditItem.qml
+index 33fc8e486..2e20cd4f7 100644
+--- a/quickshell/Modules/Plugins/WidgetEditItem.qml
++++ b/quickshell/Modules/Plugins/WidgetEditItem.qml
+@@ -17,6 +17,7 @@ Item {
+     readonly property bool removable: widgetType !== "lockAuth" && widgetType !== "greeterSession"
+     readonly property bool selected: hostLayer.selectedInstanceId === instanceId
+     readonly property bool interacting: editChrome.item?.interacting ?? false
++    readonly property Item widgetContent: content.item
+     readonly property var contrastColors: content.item?.contrastColors ?? []
+     readonly property real bottomOverflow: content.item?.bottomOverflow ?? 0
+     readonly property bool hasSavedPosition: geometry.hasSavedPosition
+diff --git a/quickshell/Modules/WallpaperBackground.qml b/quickshell/Modules/WallpaperBackground.qml
+index 4b7881235..685a6a88e 100644
+--- a/quickshell/Modules/WallpaperBackground.qml
++++ b/quickshell/Modules/WallpaperBackground.qml
+@@ -21,7 +21,8 @@ Variants {
+     // With a separate overview backdrop niri hit-tests the normal wallpaper.
+     // Reuse its input region instead of blending a transparent fullscreen layer.
+     readonly property bool splitBackdrop: IdleSurfaces.onDemand && CompositorService.isNiri && SettingsData.blurredWallpaperLayer
+-    readonly property bool desktopMenuOnWallpaper: desktopMenuEnabled && (!CompositorService.isNiri || splitBackdrop)
++    readonly property bool desktopInputOnWallpaper: !CompositorService.isNiri || splitBackdrop
++    readonly property bool desktopMenuOnWallpaper: desktopMenuEnabled && desktopInputOnWallpaper
+     readonly property int desktopEdgeInset: Theme.spacingXS
+ 
+     function desktopInputInset(screen, edge) {
+@@ -60,12 +61,22 @@ Variants {
+             id: emptyRegion
+         }
+ 
++        Item {
++            id: desktopInputArea
++
++            anchors.fill: parent
++            anchors.leftMargin: variants.desktopInputInset(wallpaperWindow.screen, "left")
++            anchors.rightMargin: variants.desktopInputInset(wallpaperWindow.screen, "right")
++            anchors.topMargin: variants.desktopInputInset(wallpaperWindow.screen, "top")
++            anchors.bottomMargin: variants.desktopInputInset(wallpaperWindow.screen, "bottom")
++        }
++
+         Region {
+-            id: desktopMenuRegion
+-            item: desktopMenuArea
++            id: desktopInputRegion
++            item: desktopInputArea
+         }
+ 
+-        mask: variants.desktopMenuOnWallpaper ? desktopMenuRegion : emptyRegion
++        mask: variants.desktopInputOnWallpaper ? desktopInputRegion : emptyRegion
+ 
+         MouseArea {
+             id: desktopMenuArea
+@@ -73,19 +84,38 @@ Variants {
+             readonly property real leftInset: variants.desktopInputInset(wallpaperWindow.screen, "left")
+             readonly property real topInset: variants.desktopInputInset(wallpaperWindow.screen, "top")
+ 
+-            anchors.fill: parent
+-            anchors.leftMargin: leftInset
+-            anchors.rightMargin: variants.desktopInputInset(wallpaperWindow.screen, "right")
+-            anchors.topMargin: topInset
+-            anchors.bottomMargin: variants.desktopInputInset(wallpaperWindow.screen, "bottom")
++            anchors.fill: desktopInputArea
+             z: 1
+             enabled: variants.desktopMenuOnWallpaper
+             acceptedButtons: Qt.RightButton
+             onClicked: mouse => PopoutService.desktopMenu()?.open(wallpaperWindow.screen, mouse.x + leftInset, mouse.y + topInset, false)
+         }
+ 
++        QtObject {
++            id: desktopHit
++
++            readonly property var screen: wallpaperWindow.modelData.output
++            readonly property string screenName: screen?.name ?? ""
++            readonly property bool ready: root.contentReady && !root.surfaceBounce && IdleService.canTapToSleep && !IdleService.isShellLocked && !IdleService.isSessionLockSecure && !SessionService.locked && !DesktopWidgetRegistry.editing && !DesktopWidgetRegistry.restoring && !CompositorService.overviewActiveForScreen(screenName)
++
++            function pointAllowed(x, y) {
++                if (!screen || !desktopInputArea.contains(Qt.point(x - desktopInputArea.x, y - desktopInputArea.y)))
++                    return false;
++                if (NotificationService.overlayOpen || TrayMenuManager.activeTrayMenus[screenName] || PopoutService.desktopContextMenu?.openState)
++                    return false;
++                const popout = PopoutManager.currentPopoutsByScreen[screenName];
++                if (popout?.shouldBeVisible || popout?.isClosing || ModalManager.currentModalsByScreen[screenName]?.shouldBeVisible)
++                    return false;
++                for (const widget of DesktopWidgetRegistry.desktopSurfaces) {
++                    if (widget.screen === screen && widget.coversPoint(x, y))
++                        return false;
++                }
++                return true;
++            }
++        }
++
+         Loader {
+-            active: variants.desktopMenuEnabled && !variants.desktopMenuOnWallpaper
++            active: !variants.desktopInputOnWallpaper
+ 
+             sourceComponent: PanelWindow {
+                 screen: wallpaperWindow.screen
+@@ -100,23 +130,40 @@ Variants {
+                 anchors.left: true
+                 anchors.right: true
+ 
++                Item {
++                    id: niriInputArea
++
++                    anchors.fill: parent
++                    anchors.leftMargin: variants.desktopInputInset(wallpaperWindow.screen, "left")
++                    anchors.rightMargin: variants.desktopInputInset(wallpaperWindow.screen, "right")
++                    anchors.topMargin: variants.desktopInputInset(wallpaperWindow.screen, "top")
++                    anchors.bottomMargin: variants.desktopInputInset(wallpaperWindow.screen, "bottom")
++                }
++
+                 mask: Region {
+-                    item: niriDesktopMenuArea
++                    item: niriInputArea
+                 }
+ 
+                 inputOnly: true
+ 
++                Item {
++                    anchors.fill: parent
++
++                    BlankDoubleTap {
++                        enabled: desktopHit.ready
++                        acceptPoint: (x, y) => desktopHit.pointAllowed(x, y)
++                        onDoubleTap: (nx, ny) => IdleService.lockComponent.sleepAt(desktopHit.screenName, nx, ny)
++                    }
++                }
++
+                 MouseArea {
+                     id: niriDesktopMenuArea
+ 
+                     readonly property real leftInset: variants.desktopInputInset(wallpaperWindow.screen, "left")
+                     readonly property real topInset: variants.desktopInputInset(wallpaperWindow.screen, "top")
+ 
+-                    anchors.fill: parent
+-                    anchors.leftMargin: leftInset
+-                    anchors.rightMargin: variants.desktopInputInset(wallpaperWindow.screen, "right")
+-                    anchors.topMargin: topInset
+-                    anchors.bottomMargin: variants.desktopInputInset(wallpaperWindow.screen, "bottom")
++                    anchors.fill: niriInputArea
++                    enabled: variants.desktopMenuEnabled
+                     acceptedButtons: Qt.RightButton
+                     onClicked: mouse => PopoutService.desktopMenu()?.open(wallpaperWindow.screen, mouse.x + leftInset, mouse.y + topInset, false)
+                 }
+@@ -134,6 +181,12 @@ Variants {
+                 color: SettingsData.effectiveWallpaperBackgroundColor
+             }
+ 
++            BlankDoubleTap {
++                enabled: variants.desktopInputOnWallpaper && desktopHit.ready
++                acceptPoint: (x, y) => desktopHit.pointAllowed(x, y)
++                onDoubleTap: (nx, ny) => IdleService.lockComponent.sleepAt(desktopHit.screenName, nx, ny)
++            }
++
+             function encodeFileUrl(path) {
+                 if (!path)
+                     return "";
+diff --git a/quickshell/Services/DesktopWidgetRegistry.qml b/quickshell/Services/DesktopWidgetRegistry.qml
+index 31a949da9..e83d095b2 100644
+--- a/quickshell/Services/DesktopWidgetRegistry.qml
++++ b/quickshell/Services/DesktopWidgetRegistry.qml
+@@ -12,6 +12,8 @@ Singleton {
+ 
+     property var registeredWidgets: ({})
+     property var registeredWidgetsList: []
++    // Read on tap, not on every layout frame. Includes click-through widgets.
++    readonly property var desktopSurfaces: new Set()
+     property bool editing: false
+     property bool restoring: false
+     property int pendingRestores: 0
+diff --git a/quickshell/Services/IdleService.qml b/quickshell/Services/IdleService.qml
+index fa9c965c1..8ddc8465b 100644
+--- a/quickshell/Services/IdleService.qml
++++ b/quickshell/Services/IdleService.qml
+@@ -63,6 +63,8 @@ Singleton {
+     signal requestSuspend
+ 
+     property var lockComponent: null
++    readonly property bool panelBlanked: lockComponent?.panelBlanked ?? false
++    readonly property bool canTapToSleep: !!lockComponent && !panelBlanked && !monitorsOff && !lockPowerOffRequested && !PopoutManager.screenshotActive
+     property bool monitorsOff: false
+     // A restarted shell inherits outputs its previous instance powered off.
+     property bool monitorPowerUnconfirmed: true
+@@ -76,9 +78,12 @@ Singleton {
+             sleepBlocked = blockInhibited.split(":").includes("sleep");
+     }
+ 
+-    function reapplyDpmsIfNeeded() {
+-        if (monitorsOff)
+-            CompositorService.powerOffMonitors();
++    // The Y900 blank service saves the LED level and pauses Gaze before
++    // DPMS. Use the configured post-lock timeout, not a second idle timer.
++    readonly property string panelCommand: Quickshell.env("HOME") + "/.local/libexec/tb522fu-power"
++
++    function panelAction(action) {
++        Quickshell.execDetached([panelCommand, action]);
+     }
+ 
+     IdleMonitor {
+@@ -161,7 +166,7 @@ Singleton {
+         id: wakeMonitor
+         timeout: 1
+         respectInhibitors: false
+-        enabled: root.enabled && (root.monitorsOff || root.monitorPowerUnconfirmed)
++        enabled: root.enabled && (root.panelBlanked || root.monitorsOff || root.monitorPowerUnconfirmed)
+         onIsIdleChanged: {
+             if (!enabled || isIdle)
+                 return;
+@@ -196,12 +201,21 @@ Singleton {
+     Connections {
+         target: root
+         function onRequestMonitorOff() {
++            if (root.isShellLocked) {
++                if (!root.panelBlanked)
++                    root.panelAction("idle");
++                return;
++            }
+             monitorsOff = true;
+             CompositorService.powerOffMonitors();
+         }
+ 
+         function onRequestMonitorOn() {
+             monitorPowerUnconfirmed = false;
++            if (root.panelBlanked) {
++                root.panelAction("resume");
++                return;
++            }
+             monitorsOff = false;
+             CompositorService.powerOnMonitors();
+         }
+diff --git a/quickshell/Widgets/BlankDoubleTap.qml b/quickshell/Widgets/BlankDoubleTap.qml
+new file mode 100644
+index 000000000..6cec811cc
+--- /dev/null
++++ b/quickshell/Widgets/BlankDoubleTap.qml
+@@ -0,0 +1,40 @@
++import QtQuick
++
++TapHandler {
++    id: root
++
++    required property var acceptPoint
++    property bool firstAccepted: false
++    property bool pressAccepted: false
++
++    signal doubleTap(real nx, real ny)
++
++    acceptedButtons: Qt.LeftButton
++    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.TouchScreen
++    gesturePolicy: TapHandler.DragThreshold
++
++    function clearPair() {
++        firstAccepted = false;
++        pressAccepted = false;
++    }
++
++    onEnabledChanged: clearPair()
++    onCanceled: clearPair()
++    onLongPressed: clearPair()
++    onPressedChanged: {
++        if (pressed)
++            pressAccepted = acceptPoint(point.position.x, point.position.y);
++    }
++    onTapped: eventPoint => {
++        const p = eventPoint.position;
++        const valid = pressAccepted && acceptPoint(p.x, p.y);
++        if (tapCount === 1) {
++            firstAccepted = valid;
++            return;
++        }
++        const emitPair = tapCount === 2 && firstAccepted && valid;
++        clearPair();
++        if (emitPair)
++            doubleTap(p.x / parent.width, p.y / parent.height);
++    }
++}

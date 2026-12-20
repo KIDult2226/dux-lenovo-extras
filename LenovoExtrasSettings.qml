@@ -336,7 +336,7 @@ PluginSettings {
         id: doubleTapEnabled
         settingKey: "doubleTapEnabled"
         label: "启用双击亮屏"
-        description: "锁屏/面板关闭后驱动保持触控扫描并识别约600ms内两次点击,检测到双击后发送唤醒键唤醒屏幕。软件检测会增加息屏扫描功耗,默认开启。"
+        description: "锁屏/显示关闭后触摸控制器进入 NVT 手势模式,检测到双击时发送唤醒键;需要带双击手势支持的 loom10 内核。"
         defaultValue: true
     }
 

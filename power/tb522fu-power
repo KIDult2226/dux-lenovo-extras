@@ -1,0 +1,357 @@
+#!/usr/bin/python3
+"""Coordinate locked display sleep, cover protection and brightness restore.
+
+Lock is never released here. Only a confirmed lid-close blanks on a cover
+event, and a closed lid is never lit: the compositor's switch action and logind's
+LidClosed property are independent libinput clients, so either can still hold
+the previous state when this process starts. The keyboard driver has already
+committed the state that produced the compositor event, and publishes it in
+/sys/bus/serial/devices/*/statistics; logind is only a fallback.
+"""
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+import dbus
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib, GLibUnix
+
+from tb522fu_display import gesture_sleep, monitor_power
+
+RUNTIME = Path(os.environ['XDG_RUNTIME_DIR'])
+SAVED = RUNTIME / 'tb522fu-backlight.saved'
+RESUMED = RUNTIME / 'tb522fu-backlight.resumed'
+DEVICE = 'ktz8866-backlight'
+PANEL = Path('/sys/class/backlight') / DEVICE
+SERDEV = Path('/sys/bus/serial/devices')
+BUS = 'org.freedesktop.login1'
+UNIT = 'tb522fu-blank.service'
+DEFAULT_BRIGHTNESS = 1628
+LID_WAIT = 1.2
+
+props = None
+manager = None
+session = None
+
+
+def locked():
+    reply = subprocess.check_output(['dms', 'ipc', 'call', 'lock', 'status'], timeout=2)
+    status = json.loads(reply)
+    return (status['sessionLockSecure'] and status['sessionLockLocked'] and
+            props.Get(BUS + '.Session', 'LockedHint'))
+
+
+def panel_blanked(blanked):
+    # Pause biometrics before either the backlight or the panel goes dark.
+    reply = subprocess.check_output(['dms', 'ipc', 'call', 'lock', 'setPanelBlanked',
+                                     'true' if blanked else 'false'], timeout=2)
+    if reply.strip() != b'true':
+        raise RuntimeError('Dux did not acknowledge the panel state')
+
+
+def brightness():
+    return int((PANEL / 'brightness').read_text())
+
+
+def change(value):
+    session.SetBrightness('backlight', DEVICE, dbus.UInt32(value), timeout=3)
+    deadline = time.monotonic() + 1
+    while brightness() != value:
+        if time.monotonic() > deadline:
+            raise RuntimeError('Brightness request not applied')
+        time.sleep(.02)
+    print('Backlight:', value, flush=True)
+
+
+def read_saved():
+    try:
+        value = int(SAVED.read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        SAVED.unlink(missing_ok=True)
+        return None
+    if not 1 < value <= 4095:
+        SAVED.unlink(missing_ok=True)
+        return None
+    return value
+
+
+def write_saved(value):
+    # A truncated level would leave a closed cover dark with no way back.
+    tmp = SAVED.with_name(SAVED.name + '.new')
+    tmp.write_text(str(value))
+    os.replace(tmp, SAVED)
+
+
+def wake(saved=None):
+    if saved is None:
+        saved = read_saved()
+        if saved is None:
+            return False
+    # Both ExecStopPost and the original caller can restore this level.
+    # A new lid close can arrive while the caller waits for systemctl stop.
+    if wait_lid(False) is True:
+        return False
+    if brightness() <= 1:
+        monitor_power(True)
+        change(saved)
+    elif not SAVED.exists():
+        return True  # ExecStopPost already restored and notified Dux.
+    panel_blanked(False)
+    SAVED.unlink(missing_ok=True)
+    return True
+
+
+def request_lock():
+    if not locked():
+        subprocess.run(['dms', 'ipc', 'call', 'lock', 'lock'], check=True, timeout=3)
+        deadline = time.monotonic() + 4
+        while not locked():
+            if time.monotonic() >= deadline:
+                raise RuntimeError('No compositor lock; keeping backlight on')
+            time.sleep(.06)
+
+
+def lock_and_blank(*, check_cover=False):
+    try:
+        try:
+            panel_blanked(True)
+        finally:
+            # Even a failed camera pause must not prevent the security lock.
+            request_lock()
+        if not check_cover or wait_lid(True) is True:
+            ensure_blanked()
+    finally:
+        if brightness() > 1:
+            panel_blanked(False)
+
+
+def start_unit():
+    subprocess.run(['systemctl', '--user', 'start', UNIT], check=True, timeout=20)
+
+
+def stop_unit():
+    # ExecStopPost normally restores the panel. The caller keeps the level
+    # until the stop finishes in case the helper could not apply it.
+    subprocess.run(['systemctl', '--user', 'stop', UNIT], timeout=20)
+
+
+def driver_lid():
+    """Switch state the keyboard driver already acted on, or None."""
+    for stats in sorted(SERDEV.glob('*/statistics')):
+        try:
+            text = stats.read_text()
+        except OSError:
+            continue
+        match = re.search(r'\blid_closed=([01])\b', text)
+        if match:
+            return match.group(1) == '1'
+    return None
+
+
+def logind_lid():
+    try:
+        return bool(manager.Get(BUS + '.Manager', 'LidClosed',
+                                dbus_interface='org.freedesktop.DBus.Properties'))
+    except (dbus.DBusException, AttributeError):
+        return None
+
+
+def wait_lid(expected):
+    """Return the current lid state, or None if no source can be read.
+
+    The driver's copy is the state that produced this event, so it is used
+    as-is. logind updates this property after its own libinput read and can
+    trail the event; only that source is polled, and only up to LID_WAIT.
+    """
+    closed = driver_lid()
+    if closed is not None:
+        return closed
+    deadline = time.monotonic() + LID_WAIT
+    while time.monotonic() < deadline:
+        closed = logind_lid()
+        if closed is expected:
+            return closed
+        time.sleep(.03)
+    return logind_lid()
+
+
+def ensure_blanked():
+    """Blank a session that is already locked. Never lock on idle's behalf."""
+    if brightness() <= 1:
+        return False
+    if not locked():
+        return False
+    # A saved level while the panel is lit means an earlier blank loop ended
+    # early or is about to. Drop both before starting, otherwise systemd sees
+    # an active unit and the backlight is never touched.
+    if SAVED.exists():
+        SAVED.unlink(missing_ok=True)
+        stop_unit()
+    start_unit()
+    if brightness() > 1:
+        raise RuntimeError('Backlight stayed on')
+    return True
+
+
+def open_panel(*, toggle=False):
+    saved = read_saved()
+    if saved is not None:
+        stop_unit()
+        if not wake(saved):
+            return
+    elif brightness() <= 1:
+        # A greeter or killed session can leave zero without a file in this UID's runtime.
+        monitor_power(True)
+        change(DEFAULT_BRIGHTNESS)
+        panel_blanked(False)
+    elif toggle:
+        lock_and_blank()
+        return
+    else:
+        return
+    RESUMED.write_text(str(time.monotonic()))
+
+
+def just_resumed(requested):
+    try:
+        # Compare arrival, not dispatch: an idle helper can wait behind
+        # systemctl stop while the other helper restores the panel.
+        return requested - float(RESUMED.read_text()) < .35
+    except (OSError, ValueError):
+        return False
+
+
+def handle(action, requested=None):
+    if requested is None:
+        requested = time.monotonic()
+    if action == 'cover':
+        # A close locks even if the lid bounces back open; only blanking
+        # depends on the lid still being closed.
+        lock_and_blank(check_cover=True)
+    elif action in ('watch', 'resume'):
+        # Reconciling a new seat is not a wake event for an already locked desktop.
+        if action == 'watch' and props.Get(BUS + '.Session', 'LockedHint'):
+            return
+        closed = wait_lid(False)
+        if closed is False:
+            open_panel()
+        elif closed is True:
+            if action == 'watch':
+                lock_and_blank(check_cover=True)
+            else:
+                ensure_blanked()
+    elif action == 'idle':
+        if not just_resumed(requested):
+            ensure_blanked()
+    elif action == 'toggle':
+        # Swayidle resume and the niri side key can arrive in either order.
+        if wait_lid(False) is True:
+            if brightness() > 1:
+                lock_and_blank(check_cover=True)
+        elif not just_resumed(requested):
+            open_panel(toggle=True)
+    else:
+        raise ValueError(action)
+
+
+def _keep_blank(actual):
+    if actual <= 1 or brightness() <= 1:
+        return True
+    # A brightness writer is not a lid-open event. Keep the original saved
+    # level and the existing blank unit until the cover really opens.
+    if wait_lid(True) is not True or not locked():
+        return False
+    change(0)
+    return True
+
+
+def _dark_lid_changed(interface, fields, invalidated):
+    # Closing an already dark cover does not write the backlight again. Report
+    # the switch under this blank unit's invocation, never wake or reblank it.
+    if (interface == BUS + '.Manager' and fields.get('LidClosed')
+            and driver_lid() is True and brightness() == 0):
+        print('Lid closed while blank', flush=True)
+
+
+def sleep_panel():
+    # The backlight target remains zero across niri's automatic wake. The
+    # same power-key press must restore the saved level, not blank again.
+    change(0)
+    if gesture_sleep() and wait_lid(False) is False:
+        monitor_power(False)
+
+
+def blank():
+    if not locked():
+        raise RuntimeError('No compositor lock; keeping backlight on')
+    current = brightness()
+    if current <= 1:
+        raise RuntimeError('Backlight already off')
+    write_saved(current)
+    loop = GLib.MainLoop()
+
+    def session_changed(interface, fields, invalidated):
+        if interface == BUS + '.Session' and not fields.get('LockedHint', True):
+            loop.quit()
+
+    def brightness_changed(fd, condition):
+        actual.seek(0)
+        if not _keep_blank(int(actual.read())):
+            loop.quit()
+            return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_CONTINUE
+
+    props.connect_to_signal('PropertiesChanged', session_changed)
+    manager.connect_to_signal('PropertiesChanged', _dark_lid_changed,
+                              dbus_interface='org.freedesktop.DBus.Properties', arg0=BUS + '.Manager')
+    with (PANEL / 'actual_brightness').open() as actual:
+        actual.read()
+        GLibUnix.fd_add_full(GLib.PRIORITY_DEFAULT, actual.fileno(), GLib.IO_PRI, brightness_changed)
+        # Idle can enter here without requesting a new lock.
+        panel_blanked(True)
+        if not locked():
+            raise RuntimeError('Lock released before blanking')
+        sleep_panel()
+        # Serialize rapid key presses through the entire lock/brightness change.
+        subprocess.run(['systemd-notify', '--ready'], check=True)
+        loop.run()
+
+
+def main(argv):
+    global props, manager, session
+    if len(argv) != 2:
+        sys.exit('usage: tb522fu-power watch|toggle|idle|cover|resume|blank|wake')
+    requested = time.monotonic()
+    DBusGMainLoop(set_as_default=True)
+    bus = dbus.SystemBus()
+    manager = dbus.Interface(bus.get_object(BUS, '/org/freedesktop/login1'), BUS + '.Manager')
+    obj = bus.get_object(BUS, manager.GetSession(os.environ['XDG_SESSION_ID']))
+    props = dbus.Interface(obj, 'org.freedesktop.DBus.Properties')
+    session = dbus.Interface(obj, BUS + '.Session')
+    state = props.GetAll(BUS + '.Session')
+    if not (state['Active'] and not state['Remote'] and state['Type'] == 'wayland' and
+            state['Seat'][0] == 'seat0' and state['User'][0] == os.getuid()):
+        sys.exit('Not the foreground desktop session')
+    action = argv[1]
+    if action in ('watch', 'toggle', 'idle', 'cover', 'resume'):
+        with (RUNTIME / 'tb522fu-power.lock').open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            handle(action, requested)
+    elif action == 'blank':
+        blank()
+    elif action == 'wake':
+        wake()
+    else:
+        sys.exit('usage: tb522fu-power watch|toggle|idle|cover|resume|blank|wake')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

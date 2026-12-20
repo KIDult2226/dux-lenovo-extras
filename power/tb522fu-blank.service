@@ -1,0 +1,15 @@
+[Unit]
+Description=Blank display after secure lock
+PartOf=graphical-session.target
+After=graphical-session.target dms.service
+Requisite=graphical-session.target dms.service
+ConditionPathExists=/sys/class/backlight/ktz8866-backlight/brightness
+
+[Service]
+Type=notify
+NotifyAccess=all
+TimeoutStartSec=12
+UMask=0077
+ExecStart=%h/.local/libexec/tb522fu-power blank
+ExecStopPost=%h/.local/libexec/tb522fu-power wake
+TimeoutStopSec=6

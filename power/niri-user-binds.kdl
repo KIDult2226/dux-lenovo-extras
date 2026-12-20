@@ -1,0 +1,24 @@
+// Y900 (TB522FU) user-session niri bindings for the CP279 power policy.
+//
+// Merge (do not replace) these nodes into your existing
+// ~/.config/niri/config.kdl. Keep these user-config options present once:
+//   input { disable-power-key-handling }
+//   debug { keep-laptop-panel-on-when-lid-is-closed }
+//
+// The bundled tb522fu-media-key helper preserves the screenshot chord and
+// delegates a single press to tb522fu-power toggle.
+
+binds {
+    XF86PowerOff repeat=false allow-inhibiting=false allow-when-locked=true {
+        press { spawn "~/.local/libexec/tb522fu-media-key" "power"; }
+        release { spawn "~/.local/libexec/tb522fu-media-key" "power-release"; }
+    }
+    XF86WakeUp repeat=false allow-inhibiting=false allow-when-locked=true {
+        spawn "~/.local/libexec/tb522fu-power" "resume"
+    }
+}
+
+switch-events {
+    lid-close { spawn "~/.local/libexec/tb522fu-power" "cover"; }
+    lid-open  { spawn "~/.local/libexec/tb522fu-power" "resume"; }
+}

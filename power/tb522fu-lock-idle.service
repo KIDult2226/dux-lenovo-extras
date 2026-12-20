@@ -1,0 +1,14 @@
+[Unit]
+Description=Reconcile the Y900 cover and backlight at desktop handoff
+PartOf=graphical-session.target
+After=graphical-session.target dms.service
+Requisite=graphical-session.target dms.service
+ConditionPathExists=/sys/class/backlight/ktz8866-backlight/brightness
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/libexec/tb522fu-power watch
+UMask=0077
+
+[Install]
+WantedBy=graphical-session.target

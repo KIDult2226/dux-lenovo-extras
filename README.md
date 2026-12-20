@@ -9,7 +9,8 @@ Lenovo Y900 (TB522FU / SM8750) 的独立 Dux 插件、设置页与 Control Cente
   - 自动化:`充电时按电量显示颜色`(低于20%红、20-49%橙、50-79%蓝、80%以上绿,慢速呼吸);`通知到达时闪灯提示`(来电红、微信绿、QQ 青蓝、Telegram 蓝、短信绿、其他暖白,6 秒快速旋转);默认在勿扰模式下也闪灯,可在设置页关闭"勿扰模式下也闪灯"以遵循 Dux 勿扰。
 - **后置闪光灯**: PM8550 4 通道闪光灯(源 1+4);Control Center 手电筒瓦片,单点开关、长按选择原厂 5 档亮度(`torchStrengthMaxLevel=5`,20%-100%,对应约 100-500 mA)。
 - **注视不息屏**: 解锁且亮屏时,由 `tb522fu-face-presence` 用前摄 + OpenCV YuNet 人脸检测周期检查用户在屏前,存在时通过 DMS `org.freedesktop.ScreenSaver` 持有的独立 inhibitor 抑制息屏;离开、锁屏、面板熄灭或相机占用时自动释放。Linux 没有原厂 AON/Tobii 眼动接口,这是前摄人脸近似实现,默认关闭。
-- **双击亮屏**: 内核 NVT 触控驱动在面板关闭时保持正常扫描,由驱动软件识别约 600ms 内两次触摸并发送 `KEY_WAKEUP` 唤醒 DMS/合成器;`double_tap` sysfs 开关由设置页/daemon 应用,默认开启。低功耗 NVT `0x13` 固件手势路径需要面板 DCS sleep,当前 BOE 无复位脚保留供电方案下唤醒物理画面仍不可靠,已回退。
+- **双击亮屏**：熄屏后由 NT36536 固件识别双击，经 `KEY_WAKEUP` 点亮屏幕，不解锁。开关控制的是亮屏手势，不是桌面双击锁屏。
+- **双击熄屏**：在桌面或锁屏空白处双击，等锁屏生效后画面向落点收拢并熄屏。开启“减少动效”后跳过渐隐。需要下方的 Dux 补丁和电源策略。
 
 设置页入口: Dux Settings -> Plugins -> `联想附加功能`(`plugin id: lenovoExtras`)。后续 Lenovo 硬件补充直接在 `LenovoExtrasSettings.qml` 的新增分区与 `lenovo-extras-ctl` 的新子命令中扩展。
 
@@ -27,6 +28,7 @@ Lenovo Y900 (TB522FU / SM8750) 的独立 Dux 插件、设置页与 Control Cente
 - `data/face_detection_yunet_2023mar.onnx`: YuNet 模型,安装到 `/usr/local/share/tb522fu/`。
 - `70-lenovo-extras.rules`: udev 权限规则,把 Lenovo LED/serdev 控制节点交给 `wheel` 组读写,并开放触控 `double_tap` 节点给 `wheel`。
 - `dux-core-toggle-on-tap.patch`: 可选 Dux 核心小扩展,使插件瓦片支持"单点整块切换 + 长按展开菜单"(`ccWidgetToggleOnTap`)。
+- `dux-core-tap-to-sleep.patch` 和 [power/](power/README.md)：Dux 桌面及锁屏手势、侧键、合盖和登录页显示控制。`install.sh` 只安装插件及其助手，不会替换 Dux、niri 或电源策略。
 
 ## 安装
 
@@ -66,4 +68,4 @@ lenovo-extras-ctl attention apply <0|1>
 - 灯环驱动使用 Awinic AW22127 的命令协议,不重写原厂 `aw22xxx_fw.bin`;首次打开需要内核已经成功 probe `aw22127:rgb:indicator`。
 - 后置闪光灯 torch 总电流上限 500 mA;5 档亮度按原厂后置主摄 `torchStrengthMaxLevel=5` 线性映射(1 档≈100 mA … 5 档≈500 mA);相机 HAL 的 strobe 后续可继续接入同一 helper/设置框架。
 - `注视不息屏` 是 Linux 前摄 YuNet 近似,不是原厂 AON/Tobii 眼动:启用后每约 4–6 秒打开前摄一次,仅在解锁/亮屏时工作;锁屏、背光/面板关闭或相机被其他程序占用时会释放 inhibitor。使用 `org.freedesktop.ScreenSaver.Inhibit` 独立 cookie,不会覆盖 DMS 控制中心的全局 Idle Inhibitor 开关。
-- `双击亮屏` 使用内核软件双击检测(面板关闭时保持触控扫描,约 600ms 内两次触摸后发送 `KEY_WAKEUP`,由 niri idle/DMS 唤醒屏幕)。该方案比原厂 `0x13` 低功耗 gesture 更耗电但物理显示恢复可靠。设置页开关持久化在 DMS plugin settings,daemon 登录后应用。
+- 双击亮屏使用 NVT `0x13` 低功耗手势，不在息屏时用软件统计连续触摸。需要匹配的 NT36536、BOE 面板和双 DSI 驱动，以及设备树中的 `iovdd-gpios`、`vsp-gpios`、`vsn-gpios`。缺少三路使能时，电源策略不让面板进入需要重新上电才能恢复的状态。这里的熄屏不等于整机挂起。

@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# niri handles power and external keyboards. The two dedicated side keys
+# latch the audio direction on press; the screenshot chord stays physical.
+set -u
+umask 077
+case ${1:-} in
+    power|power-release) key=power; other=volup ;;
+    volup|volup-release) key=volup; other=power; inverted=false ;;
+    volup-inverted|volup-inverted-release) key=volup; other=power; inverted=true ;;
+    *) exit 2 ;;
+esac
+power=${TB522FU_POWER_BIN:-$HOME/.local/libexec/tb522fu-power}
+shot=${TB522FU_MARK_SHOT_BIN:-mark-shot}
+log_event() {
+    [[ -n ${TB522FU_KEY_LOG:-} ]] || return 0
+    printf '%s %s\n' "$EPOCHREALTIME" "$*" >>"$TB522FU_KEY_LOG"
+}
+locked() {
+    local status
+    status=$(dms ipc call lock status 2>/dev/null 9>&-) || return 0
+    status=${status//[[:space:]]/}
+    [[ $status == *'"sessionLockLocked":false'* && $status == *'"loginctlLocked":false'* &&
+       $status != *'"pendingLock":true'* && $status != *'"lockInitiatedLocally":true'* ]] || return 0
+    if [[ -n ${XDG_SESSION_ID:-} ]]; then
+        [[ $(loginctl show-session "$XDG_SESSION_ID" -p LockedHint --value 2>/dev/null 9>&-) == no ]] || return 0
+    fi
+    return 1
+}
+single() {
+    exec 9>&-
+    if [[ $key == power ]]; then
+        log_event 'action power-toggle'
+        exec "$power" toggle
+    fi
+    if $inverted; then
+        log_event 'action volume-down'
+        exec dms ipc call audio decrement 3
+    fi
+    log_event 'action volume-up'
+    exec dms ipc call audio increment 3
+}
+launch() {
+    exec 9>&-
+    if locked || mark_shot_session_running; then exit 0; fi
+    log_event 'action mark-shot'
+    exec setsid "$shot" </dev/null >/dev/null 2>&1
+}
+mark_shot_session_running() {
+    local pid cmd
+    for pid in $(pgrep -u "$UID" -x mark-shot 2>/dev/null); do
+        cmd=$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null) || continue
+        # The persistent OCR daemon is also named mark-shot; it must not
+        # block launching a new interactive screenshot session.
+        [[ $cmd == *"--ocr-daemon"* ]] || return 0
+    done
+    return 1
+}
+# /proc/uptime is monotonic across clock corrections; units are centiseconds.
+stamp() {
+    local uptime
+    read -r uptime _ </proc/uptime
+    now=${uptime/./}
+    now=$((10#$now))
+}
+state() {
+    phase=; owner=; last=0
+    if [[ -s $1 ]]; then read -r phase owner last <"$1"; fi
+}
+dir=${XDG_RUNTIME_DIR:-/run/user/$UID}/tb522fu-keys
+if ! mkdir -p "$dir" || ! cd "$dir" || ! command -v flock >/dev/null; then
+    [[ $1 == *-release ]] || single
+    exit 0
+fi
+exec 9>>lock || exit 1
+flock 9 || exit 1
+stamp
+state "$key"
+if [[ $1 == *-release ]]; then
+    rm -f "$key"
+    log_event "$1 $phase"
+    # A tap that ends before the decision timer can no longer form a chord.
+    [[ $phase != pending ]] || single
+    exit 0
+fi
+# Refresh liveness on every repeat, so a long chord never expires.
+# Stale files after a lost release self-heal.
+if [[ $key == volup && $((now-last)) -lt 150 ]]; then
+    case $phase in
+        chord|single) echo "$phase $owner $now" >"$key"; [[ $phase != single ]] || single; exit 0 ;;
+        pending) exit 0 ;;
+    esac
+fi
+state "$other"
+if [[ $phase == pending && $((now-last)) -le 25 ]]; then
+    echo "chord $$ $now" >"$other"
+    echo "chord $$ $now" >"$key"
+    log_event "combo: $other then $key"
+    launch
+fi
+if locked; then
+    echo "single $$ $now" >"$key"
+    single
+fi
+echo "pending $$ $now" >"$key"
+flock -u 9
+sleep .25
+flock 9 || exit 1
+state "$key"
+[[ $phase == pending && $owner == $$ ]] || exit 0
+stamp
+echo "single $$ $now" >"$key"
+single
