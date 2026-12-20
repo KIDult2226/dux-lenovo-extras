@@ -1,0 +1,105 @@
+diff --git a/quickshell/Modules/Plugins/WidgetEditItem.qml b/quickshell/Modules/Plugins/WidgetEditItem.qml
+index 2e20cd4..10bfb71 100644
+--- a/quickshell/Modules/Plugins/WidgetEditItem.qml
++++ b/quickshell/Modules/Plugins/WidgetEditItem.qml
+@@ -35,12 +35,21 @@ Item {
+ 
+     readonly property bool loaded: content.item !== null
+     onLoadedChanged: {
+-        if (loaded)
++        if (loaded) {
+             Qt.callLater(() => hostLayer.placeIfPending(root));
++            Qt.callLater(() => hostLayer.notifyLayoutChanged());
++        }
++    }
++
++    readonly property point portraitFallback: {
++        if (!lockScreen || widgetType !== "desktopClock" || !hostLayer || editMode)
++            return Qt.point(-1, -1);
++        const pos = hostLayer.portraitClockPosition(root, geometry.widgetX, geometry.widgetY, geometry.widgetWidth, geometry.widgetHeight);
++        return pos ?? Qt.point(-1, -1);
+     }
+ 
+-    x: geometry.widgetX
+-    y: geometry.widgetY
++    x: portraitFallback.x >= 0 ? portraitFallback.x : geometry.widgetX
++    y: portraitFallback.y >= 0 ? portraitFallback.y : geometry.widgetY
+     width: geometry.widgetWidth
+     height: geometry.widgetHeight
+     activeFocusOnTab: editMode
+diff --git a/quickshell/Modules/Plugins/WidgetEditLayer.qml b/quickshell/Modules/Plugins/WidgetEditLayer.qml
+index a498092..b37e825 100644
+--- a/quickshell/Modules/Plugins/WidgetEditLayer.qml
++++ b/quickshell/Modules/Plugins/WidgetEditLayer.qml
+@@ -18,6 +18,71 @@ FocusScope {
+     // Settings minimap: lays out like the live lock but never publishes positions.
+     property bool preview: false
+     property string selectedInstanceId: ""
++    property int layoutRevision: 0
++
++    function notifyLayoutChanged() {
++        layoutRevision++;
++    }
++
++    // A synced lock clock saved in landscape can land on the centered auth box
++    // in portrait. Keep that saved spot when it is free, otherwise fall back to
++    // the nearest free stock candidate.
++    function portraitClockPosition(item, x, y, width, height) {
++        void layoutRevision;
++        if (!lockScreen || editMode || width <= 0 || height <= 0 || root.width <= 0 || root.height <= 0 || root.width >= root.height)
++            return null;
++        const gap = Theme.spacingL;
++        const rect = {
++            x,
++            y,
++            width,
++            height
++        };
++        const obstacles = [];
++        let overlaps = false;
++        for (let i = 0; i < repeater.count; i++) {
++            const other = repeater.itemAt(i);
++            if (!other || other === item || !other.visible || other.width <= 0 || other.height <= 0)
++                continue;
++            const obstacle = {
++                x: other.x - gap,
++                y: other.y - gap,
++                width: other.width + gap * 2,
++                height: other.height + gap * 2
++            };
++            if (Placement.intersects(rect, obstacle))
++                overlaps = true;
++            obstacles.push(obstacle);
++        }
++        if (!overlaps)
++            return null;
++        // Keep the horizontal middle (the landscape vertical middle rotates to
++        // portrait horizontal middle), moving down only past top-edge widgets.
++        const centerX = Math.max(0, (root.width - width) / 2);
++        const maxY = root.height - edgeInset - height;
++        let candidateY = edgeInset;
++        while (candidateY <= maxY) {
++            const rect = {
++                x: centerX,
++                y: candidateY,
++                width,
++                height
++            };
++            let hit = null;
++            for (const obstacle of obstacles) {
++                if (Placement.intersects(rect, obstacle)) {
++                    hit = obstacle;
++                    break;
++                }
++            }
++            if (!hit)
++                return Qt.point(centerX, candidateY);
++            if (hit.y + hit.height <= candidateY)
++                break;
++            candidateY = hit.y + hit.height;
++        }
++        return null;
++    }
+ 
+     readonly property var screen: Quickshell.screens.find(s => s.name === screenName) ?? null
+     readonly property string listKey: greeter ? "greeterWidgetInstances" : (lockScreen ? "lockScreenWidgetInstances" : "desktopWidgetInstances")

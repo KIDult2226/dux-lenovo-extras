@@ -29,6 +29,7 @@ Lenovo Y900 (TB522FU / SM8750) 的独立 Dux 插件、设置页与 Control Cente
 - `70-lenovo-extras.rules`: udev 权限规则,把 Lenovo LED/serdev 控制节点交给 `wheel` 组读写,并开放触控 `double_tap` 节点给 `wheel`。
 - `dux-core-toggle-on-tap.patch`: 可选 Dux 核心小扩展,使插件瓦片支持"单点整块切换 + 长按展开菜单"(`ccWidgetToggleOnTap`)。
 - `dux-core-tap-to-sleep.patch` 和 [power/](power/README.md)：Dux 桌面及锁屏手势、侧键、合盖和登录页显示控制。`install.sh` 只安装插件及其助手，不会替换 Dux、niri 或电源策略。
+- `dux-core-portrait-clock.patch`: 锁屏时钟从横屏切到竖屏时保持横向居中；若与状态栏等部件相撞，则只在竖直方向下移让开，不改变用户保存的横屏位置。
 
 ## 安装
 
