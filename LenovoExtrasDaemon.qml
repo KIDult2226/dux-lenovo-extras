@@ -6,11 +6,9 @@ import qs.Common
 import qs.Modules.Plugins
 import qs.Services
 
-// Background automation for the AW22127 rear ring. It mirrors the stock
-// Lenovo behavior: charging shows a battery-level colour, and new desktop
-// notifications briefly chase a category colour around the ring. User
-// settings from the "联想附加功能" page always win when automation is off or
-// idle.
+// Background automation for the AW22127 rear ring and feature-service sync.
+// It mirrors the stock Lenovo behavior for charging/notifications, and mirrors
+// the "联想附加功能" page settings for original AON attention and double-tap.
 PluginComponent {
     id: root
 
@@ -25,6 +23,7 @@ PluginComponent {
     property string baseRingEffect: "steady"
     property int baseRingBrightness: 180
     property bool attentionEnabled: false
+    property string attentionTimeout: "3"
     property bool doubleTapEnabled: true
     property string appliedFeaturesKey: ""
 
@@ -56,17 +55,18 @@ PluginComponent {
         const rawBrightness = Number(loadSetting("ringBrightness", 180));
         baseRingBrightness = isNaN(rawBrightness) ? 180 : Math.max(0, Math.min(255, Math.round(rawBrightness)));
         attentionEnabled = !!loadSetting("attentionEnabled", false);
+        attentionTimeout = String(loadSetting("attentionTimeout", "3"));
         doubleTapEnabled = !!loadSetting("doubleTapEnabled", true);
     }
 
     function applyFeatureSettings() {
         if (!pluginService || !pluginId)
             return;
-        const key = (attentionEnabled ? "1" : "0") + "|" + (doubleTapEnabled ? "1" : "0");
+        const key = (attentionEnabled ? "1" : "0") + "|" + attentionTimeout + "|" + (doubleTapEnabled ? "1" : "0");
         if (key === appliedFeaturesKey)
             return;
         appliedFeaturesKey = key;
-        Quickshell.execDetached([ctlPath, "attention", "apply", attentionEnabled ? "1" : "0"]);
+        Quickshell.execDetached([ctlPath, "attention", "apply", attentionEnabled ? "1" : "0", attentionTimeout]);
         Quickshell.execDetached([ctlPath, "double-tap", "apply", doubleTapEnabled ? "1" : "0"]);
     }
 

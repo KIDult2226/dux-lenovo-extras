@@ -1,8 +1,8 @@
 {
  "id": "lenovoExtras",
  "name": "联想附加功能",
- "description": "Lenovo Y900 硬件附加控制:原装键盘彩灯、背部 AW22127 灯环、后置闪光灯、注视不息屏与双击亮屏。",
- "version": "0.1.0",
+ "description": "Lenovo Y900 硬件附加控制:原装键盘彩灯、背部 AW22127 灯环、后置闪光灯、原厂 AON 注视不息屏与双击亮屏。",
+ "version": "0.2.0",
  "author": "kidult226",
  "icon": "tune",
  "type": "composite",

@@ -120,6 +120,9 @@ def double_tap_set(enable):
 ATTENTION_UNIT = "tb522fu-gaze-awake.service"
 ATTENTION_SCRIPT = Path("/usr/local/libexec/tb522fu-gaze-awake")
 ATTENTION_UNIT_FILE = Path("/usr/lib/systemd/user") / ATTENTION_UNIT
+ATTENTION_MODULE = Path("/sys/module/tb522fu_aon_cam")
+ATTENTION_POWER_DEV = Path("/dev/tb522fu-aon-cam")
+DEFAULT_ATTENTION_TIMEOUT = 3.0
 
 
 def _session_env():
@@ -140,6 +143,49 @@ def _systemctl_user(*args):
     )
 
 
+def _attention_config_path():
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "tb522fu-aon-gaze" / "settings.json"
+
+
+def _attention_status_path():
+    runtime = _session_env().get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return Path(runtime) / "tb522fu-gaze-awake" / "status.json"
+
+
+def _read_attention_config():
+    try:
+        data = json.loads(_attention_config_path().read_text())
+        value = float(data.get("release_timeout_s", DEFAULT_ATTENTION_TIMEOUT))
+        return max(1.0, min(30.0, value))
+    except Exception:
+        return DEFAULT_ATTENTION_TIMEOUT
+
+
+def _write_attention_config(timeout_s):
+    path = _attention_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {"release_timeout_s": round(float(timeout_s), 2)}
+    text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+
+
+def _normalize_attention_timeout(value):
+    try:
+        timeout_s = float(value)
+    except (TypeError, ValueError):
+        raise ValueError("释放延迟必须是 1-30 秒")
+    if not 1.0 <= timeout_s <= 30.0:
+        raise ValueError("释放延迟必须是 1-30 秒")
+    return round(timeout_s, 2)
+
+
 def attention_available():
     return ATTENTION_SCRIPT.exists() and ATTENTION_UNIT_FILE.exists()
 
@@ -154,10 +200,54 @@ def attention_active():
     return proc.returncode == 0 and proc.stdout.strip() == "active"
 
 
-def attention_apply(enable):
+def attention_status():
+    result = {
+        "available": attention_available(),
+        "active": attention_active(),
+        "module_loaded": ATTENTION_MODULE.exists(),
+        "power_device": ATTENTION_POWER_DEV.exists(),
+        "release_timeout_s": _read_attention_config(),
+        "state": "disabled",
+        "powered": False,
+        "gaze_detected": False,
+        "inhibitor_held": False,
+        "last_error": "",
+    }
+    if not result["active"]:
+        return result
+    try:
+        data = json.loads(_attention_status_path().read_text())
+    except Exception:
+        data = {}
+    result["state"] = str(data.get("service_state") or "starting")
+    result["powered"] = bool(data.get("powered", False))
+    result["gaze_detected"] = bool(data.get("gaze_detected", False))
+    result["inhibitor_held"] = bool(data.get("inhibitor_held", False))
+    result["last_error"] = str(data.get("last_error") or "")
+    if "updated_at" in data:
+        result["updated_at"] = data["updated_at"]
+    if "last_valid_gaze_age_s" in data:
+        result["last_valid_gaze_age_s"] = data["last_valid_gaze_age_s"]
+    return result
+
+
+def attention_apply(enable, timeout=None):
     if not attention_available():
         raise RuntimeError("注视不息屏服务未安装")
-    proc = _systemctl_user("start" if enable else "stop", ATTENTION_UNIT)
+    timeout_s = (_read_attention_config() if timeout is None
+                 else _normalize_attention_timeout(timeout))
+    config_existed = _attention_config_path().exists()
+    old_timeout = _read_attention_config()
+    _write_attention_config(timeout_s)
+    if not enable:
+        proc = _systemctl_user("stop", ATTENTION_UNIT)
+        if proc.returncode != 0:
+            raise RuntimeError((proc.stderr or proc.stdout or "systemctl --user 操作失败").strip())
+        return
+    active = attention_active()
+    needs_restart = active and (not config_existed or abs(old_timeout - timeout_s) > 1e-6)
+    verb = "restart" if needs_restart else "start"
+    proc = _systemctl_user(verb, ATTENTION_UNIT)
     if proc.returncode != 0:
         raise RuntimeError((proc.stderr or proc.stdout or "systemctl --user 操作失败").strip())
 
@@ -355,11 +445,7 @@ def status():
             }
         except Exception as e:  # noqa: BLE001
             result["double_tap"] = {"available": False, "error": str(e)}
-    if attention_available():
-        result["attention"] = {
-            "available": True,
-            "active": attention_active(),
-        }
+    result["attention"] = attention_status()
     return result
 
 
@@ -373,7 +459,8 @@ def main(argv):
             "       lenovo-extras-ctl torch set <0-255>\n"
             "       lenovo-extras-ctl torch level <1-5>\n"
             "       lenovo-extras-ctl double-tap apply <0|1>\n"
-            "       lenovo-extras-ctl attention apply <0|1>"
+            "       lenovo-extras-ctl attention apply <0|1> [release-seconds]\n"
+            "       lenovo-extras-ctl attention status"
         )
         return 0
     cmd = argv[1]
@@ -392,8 +479,10 @@ def main(argv):
             torch_set_level(argv[3])
         elif cmd == "double-tap" and len(argv) == 4 and argv[2] == "apply":
             double_tap_set(argv[3] == "1")
-        elif cmd == "attention" and len(argv) == 4 and argv[2] == "apply":
-            attention_apply(argv[3] == "1")
+        elif cmd == "attention" and len(argv) == 3 and argv[2] == "status":
+            print(json.dumps(attention_status(), ensure_ascii=False))
+        elif cmd == "attention" and len(argv) in (4, 5) and argv[2] == "apply":
+            attention_apply(argv[3] == "1", argv[4] if len(argv) == 5 else None)
         else:
             return fail("invalid arguments (use --help)")
     except Exception as e:  # noqa: BLE001 - surface a clean error to the Dux UI

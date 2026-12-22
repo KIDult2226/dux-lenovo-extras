@@ -11,6 +11,7 @@ PluginSettings {
 
     property bool ready: false
     property string statusText: ""
+    property string attentionStatusText: ""
     property string lastError: ""
     readonly property string ctlPath: "/usr/local/bin/lenovo-extras-ctl"
 
@@ -27,10 +28,57 @@ PluginSettings {
         }, 0, 5000, root);
     }
 
+    function attentionSummary(att) {
+        if (!att || !att.available)
+            return "不可用";
+        if (!att.active)
+            return "已关闭";
+        const st = String(att.state || "");
+        if (st === "streaming") {
+            if (att.inhibitor_held || att.gaze_detected)
+                return "注视中 · 已抑制息屏";
+            if (att.powered)
+                return "已上电 · 等待注视";
+            return "运行中";
+        }
+        if (st === "waiting")
+            return "待机 · 已下电";
+        if (st === "starting")
+            return "启动中";
+        if (st === "error")
+            return "异常";
+        return "运行中";
+    }
+
+    function attentionDetail(att) {
+        if (!att || !att.available)
+            return "原厂 AON 注视不息屏不可用（未安装服务或内核模块）";
+        if (!att.active)
+            return "已关闭 · AON 相机未上电";
+        const st = String(att.state || "");
+        const timeout = Number(att.release_timeout_s || 3);
+        const timeoutText = "移开视线 " + timeout + " 秒后释放";
+        if (st === "streaming") {
+            if (att.inhibitor_held)
+                return "原厂 AON 注视中 · 已抑制息屏 · " + timeoutText;
+            if (att.powered)
+                return "原厂 AON 已上电 · 等待有效注视 · " + timeoutText;
+            return "原厂 AON 运行中 · " + timeoutText;
+        }
+        if (st === "waiting")
+            return "已启用 · 待机（锁屏/面板熄灭） · AON 已下电";
+        if (st === "error")
+            return "服务异常：" + (att.last_error || "未知错误");
+        if (st === "starting")
+            return "原厂 AON 启动中";
+        return "原厂 AON 运行中";
+    }
+
     function refreshStatus() {
         runCtl("status", [], function(out, code) {
             if (code !== 0) {
                 root.statusText = "未检测到 Lenovo 控制节点";
+                root.attentionStatusText = "原厂 AON 注视不息屏不可用";
                 return;
             }
             try {
@@ -40,13 +88,14 @@ PluginSettings {
                 const torch = state.torch && state.torch.available ? "已连接" : "未连接";
                 const doubleTap = state.double_tap && state.double_tap.available
                     ? (state.double_tap.enabled ? "已开启" : "已关闭") : "不可用";
-                const attention = state.attention && state.attention.available
-                    ? (state.attention.active ? "运行中" : "已关闭") : "不可用";
+                const att = state.attention || {};
+                root.attentionStatusText = root.attentionDetail(att);
                 root.statusText = "键盘彩灯: " + keyboard + " · 背部灯环: " + ring
                     + " · 后置闪光灯: " + torch + " · 双击亮屏: " + doubleTap
-                    + " · 注视不息屏: " + attention;
+                    + " · 注视不息屏: " + root.attentionSummary(att);
             } catch (e) {
                 root.statusText = "状态解析失败";
+                root.attentionStatusText = "";
             }
         });
     }
@@ -78,7 +127,10 @@ PluginSettings {
     function applyAttention() {
         if (!root.ready)
             return;
-        runCtl("attention", ["apply", attentionEnabled.value ? "1" : "0"]);
+        runCtl("attention", ["apply", attentionEnabled.value ? "1" : "0", String(attentionTimeout.value)], function() {
+            if (root.ready)
+                root.refreshStatus();
+        });
     }
 
     function applyDoubleTap() {
@@ -104,6 +156,14 @@ PluginSettings {
         }
     }
 
+    Timer {
+        id: statusTimer
+        interval: 2000
+        repeat: true
+        running: root.visible
+        onTriggered: root.refreshStatus()
+    }
+
     Component.onCompleted: {
         initTimer.start();
     }
@@ -118,7 +178,7 @@ PluginSettings {
 
     StyledText {
         width: parent.width
-        text: "控制 Lenovo Y900 的键盘彩灯、背部灯环、后置闪光灯,以及注视不息屏与双击亮屏等附加硬件功能。"
+        text: "控制 Lenovo Y900 的键盘彩灯、背部灯环、后置闪光灯,以及原厂 AON 注视不息屏与双击亮屏等附加硬件功能。"
         font.pixelSize: Theme.fontSizeSmall
         color: Theme.surfaceVariantText
         wrapMode: Text.WordWrap
@@ -306,10 +366,10 @@ PluginSettings {
         ]
     }
 
-    // ------------------------- 注视不息屏 -------------------------
+    // ------------------------- 原厂 AON 注视不息屏 -------------------------
     StyledText {
         width: parent.width
-        text: "注视不息屏"
+        text: "原厂 AON 注视不息屏"
         font.pixelSize: Theme.fontSizeMedium
         font.weight: Font.Bold
         color: Theme.surfaceText
@@ -318,9 +378,33 @@ PluginSettings {
     ToggleSetting {
         id: attentionEnabled
         settingKey: "attentionEnabled"
-        label: "启用注视不息屏"
-        description: "解锁且亮屏时周期性用前摄 YuNet 人脸检测判断用户在屏前并抑制息屏;离开、锁屏、面板熄灭或相机被占用时自动释放。Linux 没有原厂 AON 眼动接口,这是前摄人脸近似实现。"
+        label: "启用原厂 AON 注视不息屏"
+        description: "使用平板原厂 OG0VE AON 眼动摄像头与 QSH/Tobii 注视管线,仅在解锁且亮屏时按需上电并抑制息屏;锁屏、面板熄灭、关闭本开关或移开视线后自动释放并下电,不再轮询前摄。"
         defaultValue: false
+    }
+
+    SelectionSetting {
+        id: attentionTimeout
+        settingKey: "attentionTimeout"
+        label: "移开视线后释放延迟"
+        description: "连续该时长未收到有效注视事件后释放防息屏 inhibitor;默认 3 秒。"
+        defaultValue: "3"
+        options: [
+            { label: "1 秒 · 灵敏", value: "1" },
+            { label: "2 秒", value: "2" },
+            { label: "3 秒 · 默认", value: "3" },
+            { label: "5 秒", value: "5" },
+            { label: "10 秒 · 宽松", value: "10" }
+        ]
+    }
+
+    StyledText {
+        width: parent.width
+        text: root.attentionStatusText
+        font.pixelSize: Theme.fontSizeSmall
+        color: Theme.surfaceVariantText
+        wrapMode: Text.WordWrap
+        visible: text !== ""
     }
 
     // ------------------------- 双击亮屏 -------------------------
@@ -342,6 +426,10 @@ PluginSettings {
 
     Connections {
         target: attentionEnabled
+        function onValueChanged() { if (root.ready) root.applyAttention(); }
+    }
+    Connections {
+        target: attentionTimeout
         function onValueChanged() { if (root.ready) root.applyAttention(); }
     }
     Connections {
