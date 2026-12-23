@@ -12,6 +12,7 @@ PluginSettings {
     property bool ready: false
     property string statusText: ""
     property string attentionStatusText: ""
+    property string cameraStatusText: ""
     property string lastError: ""
     readonly property string ctlPath: "/usr/local/bin/lenovo-extras-ctl"
 
@@ -26,6 +27,14 @@ PluginSettings {
             if (done)
                 done(out, code);
         }, 0, 5000, root);
+    }
+
+    function cameraSummary(camera) {
+        if (!camera || !camera.available)
+            return "系统相机 broker 不可用";
+        if (!camera.enabled)
+            return "系统前置美颜已关闭";
+        return "系统前置美颜已开启 · 级别 " + String(camera.level || 0);
     }
 
     function attentionSummary(att) {
@@ -79,6 +88,7 @@ PluginSettings {
             if (code !== 0) {
                 root.statusText = "未检测到 Lenovo 控制节点";
                 root.attentionStatusText = "原厂 AON 注视不息屏不可用";
+                root.cameraStatusText = "系统相机 broker 不可用";
                 return;
             }
             try {
@@ -90,6 +100,8 @@ PluginSettings {
                     ? (state.double_tap.enabled ? "已开启" : "已关闭") : "不可用";
                 const att = state.attention || {};
                 root.attentionStatusText = root.attentionDetail(att);
+                const cam = state.camera || {};
+                root.cameraStatusText = root.cameraSummary(cam);
                 root.statusText = "键盘彩灯: " + keyboard + " · 背部灯环: " + ring
                     + " · 后置闪光灯: " + torch + " · 双击亮屏: " + doubleTap
                     + " · 注视不息屏: " + root.attentionSummary(att);
@@ -124,6 +136,15 @@ PluginSettings {
             runCtl("torch", ["set", "0"]);
     }
 
+    function applyCamera() {
+        if (!root.ready)
+            return;
+        runCtl("camera", ["apply", cameraBeautyEnabled.value ? "1" : "0", String(cameraBeautyLevel.value)], function() {
+            if (root.ready)
+                root.refreshStatus();
+        });
+    }
+
     function applyAttention() {
         if (!root.ready)
             return;
@@ -153,6 +174,7 @@ PluginSettings {
             root.applyTorch();
             root.applyAttention();
             root.applyDoubleTap();
+            root.applyCamera();
         }
     }
 
@@ -366,6 +388,42 @@ PluginSettings {
         ]
     }
 
+    // ------------------------- 摄像头系统前摄美颜 -------------------------
+    StyledText {
+        width: parent.width
+        text: "摄像头（系统级）"
+        font.pixelSize: Theme.fontSizeMedium
+        font.weight: Font.Bold
+        color: Theme.surfaceText
+    }
+
+    ToggleSetting {
+        id: cameraBeautyEnabled
+        settingKey: "cameraBeautyEnabled"
+        label: "启用系统前置美颜"
+        description: "所有应用通过系统相机宿主调用前置摄像头时统一应用固定美颜算法;由 y900-camera-broker 在系统层执行。Dux 相机可在应用内自行覆盖参数。"
+        defaultValue: true
+    }
+
+    SliderSetting {
+        id: cameraBeautyLevel
+        settingKey: "cameraBeautyLevel"
+        label: "系统前置美颜级别"
+        description: "0-100;默认 45。同时缩放磨皮/美白/红润强度,对所有非 Dux 应用生效。"
+        defaultValue: 45
+        minimum: 0
+        maximum: 100
+    }
+
+    StyledText {
+        width: parent.width
+        text: root.cameraStatusText
+        font.pixelSize: Theme.fontSizeSmall
+        color: Theme.surfaceVariantText
+        wrapMode: Text.WordWrap
+        visible: text !== ""
+    }
+
     // ------------------------- 原厂 AON 注视不息屏 -------------------------
     StyledText {
         width: parent.width
@@ -424,6 +482,14 @@ PluginSettings {
         defaultValue: true
     }
 
+    Connections {
+        target: cameraBeautyEnabled
+        function onValueChanged() { if (root.ready) root.applyCamera(); }
+    }
+    Connections {
+        target: cameraBeautyLevel
+        function onValueChanged() { if (root.ready) root.applyCamera(); }
+    }
     Connections {
         target: attentionEnabled
         function onValueChanged() { if (root.ready) root.applyAttention(); }

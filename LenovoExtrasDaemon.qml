@@ -24,6 +24,9 @@ PluginComponent {
     property int baseRingBrightness: 180
     property bool attentionEnabled: false
     property string attentionTimeout: "3"
+    property bool cameraBeautyEnabled: true
+    property int cameraBeautyLevel: 45
+    property string appliedCameraKey: ""
     property bool doubleTapEnabled: true
     property string appliedFeaturesKey: ""
 
@@ -56,6 +59,9 @@ PluginComponent {
         baseRingBrightness = isNaN(rawBrightness) ? 180 : Math.max(0, Math.min(255, Math.round(rawBrightness)));
         attentionEnabled = !!loadSetting("attentionEnabled", false);
         attentionTimeout = String(loadSetting("attentionTimeout", "3"));
+        cameraBeautyEnabled = !!loadSetting("cameraBeautyEnabled", true);
+        const rawCameraLevel = Number(loadSetting("cameraBeautyLevel", 45));
+        cameraBeautyLevel = isNaN(rawCameraLevel) ? 45 : Math.max(0, Math.min(100, Math.round(rawCameraLevel)));
         doubleTapEnabled = !!loadSetting("doubleTapEnabled", true);
     }
 
@@ -68,6 +74,11 @@ PluginComponent {
         appliedFeaturesKey = key;
         Quickshell.execDetached([ctlPath, "attention", "apply", attentionEnabled ? "1" : "0", attentionTimeout]);
         Quickshell.execDetached([ctlPath, "double-tap", "apply", doubleTapEnabled ? "1" : "0"]);
+        const cameraKey = (cameraBeautyEnabled ? "1" : "0") + "|" + String(cameraBeautyLevel);
+        if (cameraKey !== appliedCameraKey) {
+            appliedCameraKey = cameraKey;
+            Quickshell.execDetached([ctlPath, "camera", "apply", cameraBeautyEnabled ? "1" : "0", String(cameraBeautyLevel)]);
+        }
     }
 
     function runPattern(effect, ms, brightness, colors) {
