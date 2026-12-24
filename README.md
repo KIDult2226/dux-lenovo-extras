@@ -1,3 +1,18 @@
+> [!IMPORTANT]
+> **Y900 / 8E (SM8750) project features** — maintained by [KIDult2226](https://github.com/KIDult2226) · part of the [Y900 / TB522FU Linux porting hub](https://github.com/KIDult2226/y900-porting).
+>
+> **通用 / Universal**
+> - Dux plugin/settings/control-center integration and optional Dux core patches (`dux-core-toggle-on-tap.patch`, `dux-core-tap-to-sleep.patch`, `dux-core-portrait-clock.patch`, `dux-core-pinyin-sort.patch`) for touch-friendly tiles, lock screen, screen blanking and pinyin app-drawer sorting.
+> - Local helper/udev/service packaging and validation scripts in this repository; useful as a starting template for other Lenovo/Dux plugin work.
+>
+> **Y900 / 8E (SM8750) 专用 / specific**
+> - Lenovo Y900 hardware controls: magnetic keyboard RGB/effects/speed; Awinic AW22127 rear ring colours/effects/brightness with charge-level and notification automations; PM8550 5-step flashlight tile; stock AON camera gaze keep-awake (switch, release delay, live status); double-tap wake/sleep; system-camera front beauty settings.
+> - Requires the Y900 kernel/DTS interfaces (`lenovo-yoga-keyboard`, `leds-aw22127`, PM8550 flash, `nt36536` double-tap, `tb522fu_aon_cam`) plus `python3-dbus` / `hexagonrpcd`; helper `lenovo-extras-ctl`, udev rules and `tb522fu-gaze-awake.service`.
+>
+> **Branch**: `main` (`4d91541`) · **Distribution**: plugin directory + `install.sh`/local helper files; no GitHub release.
+
+---
+
 # 联想附加功能 (Dux plugin)
 
 Lenovo Y900 (TB522FU / SM8750) 的独立 Dux 插件、设置页与 Control Center 快控。
