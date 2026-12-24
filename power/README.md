@@ -55,8 +55,10 @@ file exists.
   the scripts: `dms ipc call lock status` (including `sessionLockSecure`,
   `sessionLockLocked`, `pendingLock`, `lockInitiatedLocally`, `loginctlLocked`,
   `panelBlanked`), `dms ipc call lock lock`, and
-  `dms ipc call lock setPanelBlanked true|false`. Apply the sibling
-  `dux-core-tap-to-sleep.patch` to the Dux source root with `patch -p1`.
+  `dms ipc call lock setPanelBlanked true|false`. Current
+  `DankMaterialShell` `main` (`bacd849ab4`) already provides these IPC methods
+  and double-tap sleep; older DMS 2.1 needs the legacy
+  `dux-core-tap-to-sleep.patch` applied with `patch -p1`.
   Do not reload a running shell while it owns the secure lock surface.
 - **Side key**: `XF86PowerOff` calls `tb522fu-media-key`, which delegates a single
   press to `tb522fu-power toggle`. The optional screenshot chord also requires

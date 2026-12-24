@@ -2,7 +2,7 @@
 > **Y900 / 8E (SM8750) project features** — maintained by [KIDult2226](https://github.com/KIDult2226) · part of the [Y900 / TB522FU Linux porting hub](https://github.com/KIDult2226/y900-porting).
 >
 > **通用 / Universal**
-> - Dux plugin/settings/control-center integration and optional Dux core patches (`dux-core-toggle-on-tap.patch`, `dux-core-tap-to-sleep.patch`, `dux-core-portrait-clock.patch`, `dux-core-pinyin-sort.patch`) for touch-friendly tiles, lock screen, screen blanking and pinyin app-drawer sorting.
+> - Dux plugin/settings/control-center integration. The former core patches (`toggle-on-tap`, `tap-to-sleep`/`panelBlanked`, `portrait-clock`, `pinyin-sort`) are now integrated in [DankMaterialShell `main`](https://github.com/KIDult2226/DankMaterialShell) (`bacd849ab4`); the `.patch` files here are kept only for older DMS 2.1 references and no longer apply to 2.2+.
 > - Local helper/udev/service packaging and validation scripts in this repository; useful as a starting template for other Lenovo/Dux plugin work.
 >
 > **Y900 / 8E (SM8750) 专用 / specific**
@@ -41,10 +41,10 @@ Lenovo Y900 (TB522FU / SM8750) 的独立 Dux 插件、设置页与 Control Cente
 - `tb522fu-gaze-awake`: 原厂 QSH AON 注视不息屏 daemon;`tb522fu-gaze-awake.service` 为对应 user unit。仅在解锁+亮屏时打开功率设备,停止/锁屏/关屏时关闭并释放 AP 相机时钟与 TITAN GDSC。
 - `70-lenovo-extras.rules`: udev 权限规则,把 Lenovo LED/serdev、AW22127 灯环、PM8550 闪光灯和触控 `double_tap` 节点交给 `wheel` 组读写。
 - `70-tb522fu-aon-cam.rules`: udev 权限规则,把 `/dev/tb522fu-aon-cam` 设为 `root:video 0660`,供 daemon 按需上电。
-- `dux-core-toggle-on-tap.patch`: 可选 Dux 核心小扩展,使插件瓦片支持"单点整块切换 + 长按展开菜单"(`ccWidgetToggleOnTap`)。
-- `dux-core-tap-to-sleep.patch` 和 [power/](power/README.md)：Dux 桌面及锁屏手势、侧键、合盖和登录页显示控制。`install.sh` 只安装插件及其助手，不会替换 Dux、niri 或电源策略。
-- `dux-core-portrait-clock.patch`: 锁屏时钟从横屏切到竖屏时保持横向居中；若与状态栏等部件相撞，则只在竖直方向下移让开，不改变用户保存的横屏位置。
-- `dux-core-pinyin-sort.patch`: 应用抽屉按中文拼音首字母分组并按拼音排序（新增 `Common/Pinyin.js`，需与 `Modals/DLauncherV2/Scorer.js` 一起部署到 `DMS_SHELL_DIR` 后重启 `dms`）。
+- `dux-core-toggle-on-tap.patch`（历史 2.1）：插件瓦片"单点整块切换 + 长按展开菜单"(`ccWidgetToggleOnTap`) 已并入 DMS `main` (`8d51cafa4`)。
+- `dux-core-tap-to-sleep.patch` 和 [power/](power/README.md)：Dux 桌面及锁屏手势、侧键、合盖和登录页显示控制。`panelBlanked`/双击熄屏/`IdleService` 电源路由已并入 DMS `main` (`bacd849ab4`)；`power/` 仍由本仓库维护。`install.sh` 只安装插件及其助手，不会替换 Dux、niri 或电源策略。
+- `dux-core-portrait-clock.patch`（历史 2.1）：竖屏锁屏时钟避让已并入 DMS `main` (`bacd849ab4`)。
+- `dux-core-pinyin-sort.patch`（历史 2.1）：应用抽屉中文拼音排序已并入 DMS `main` (`4919d410c`)。
 
 ## 安装
 
@@ -64,7 +64,7 @@ dms ipc call plugins enable lenovoKbdLight
 dms ipc call plugins enable lenovoRingLight
 ```
 
-Dux 主插件不重启的情况下修改 Control Center 瓦片需重载 DMS;若要让瓦片整块单点切换而长按才展开菜单,需要应用 `dux-core-toggle-on-tap.patch`(或在运行的 Dux QML 副本上做同等三处修改)。本机已通过 `~/.config/systemd/user/dms.service.d/` 的 `DMS_SHELL_DIR` 指向已打补丁的 QML 副本。
+Dux 主插件不重启的情况下修改 Control Center 瓦片需重载 DMS。当前 `DankMaterialShell` `main` 已内置 `ccWidgetToggleOnTap`、`tap-to-sleep`、竖屏锁屏时钟和拼音排序，不需要再打 `.patch`，也不要用旧的 `DMS_SHELL_DIR` 覆盖目录挡住新包；若系统仍留有旧的 `~/.config/systemd/user/dms.service.d/` 覆盖配置，先移除再重启 `dms` 服务。
 
 ## 命令接口
 
