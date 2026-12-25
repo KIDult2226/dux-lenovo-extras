@@ -28,6 +28,10 @@ PluginComponent {
     property int cameraBeautySmooth: 45
     property int cameraBeautyWhiten: 30
     property int cameraBeautyRosy: 25
+    property int cameraBeautyEyeSize: 0
+    property int cameraBeautyFaceWidth: 0
+    property int cameraBeautyHairline: 0
+    property int cameraBeautyMatte: 0
     property string appliedCameraKey: ""
     property bool doubleTapEnabled: true
     property string appliedFeaturesKey: ""
@@ -72,6 +76,10 @@ PluginComponent {
         cameraBeautySmooth = readPercent("cameraBeautySmooth", legacyLevel);
         cameraBeautyWhiten = readPercent("cameraBeautyWhiten", legacyLevel * 2 / 3);
         cameraBeautyRosy = readPercent("cameraBeautyRosy", legacyLevel * 0.55);
+        cameraBeautyEyeSize = readPercent("cameraBeautyEyeSize", 0);
+        cameraBeautyFaceWidth = readPercent("cameraBeautyFaceWidth", 0);
+        cameraBeautyHairline = readPercent("cameraBeautyHairline", 0);
+        cameraBeautyMatte = readPercent("cameraBeautyMatte", 0);
         doubleTapEnabled = !!loadSetting("doubleTapEnabled", true);
     }
 
@@ -84,13 +92,16 @@ PluginComponent {
         appliedFeaturesKey = key;
         Quickshell.execDetached([ctlPath, "attention", "apply", attentionEnabled ? "1" : "0", attentionTimeout]);
         Quickshell.execDetached([ctlPath, "double-tap", "apply", doubleTapEnabled ? "1" : "0"]);
-        const cameraKey = (cameraBeautyEnabled ? "1" : "0") + "|"
-            + String(cameraBeautySmooth) + "|" + String(cameraBeautyWhiten) + "|" + String(cameraBeautyRosy);
+        const cameraKey = [cameraBeautyEnabled ? "1" : "0",
+            cameraBeautySmooth, cameraBeautyWhiten, cameraBeautyRosy,
+            cameraBeautyEyeSize, cameraBeautyFaceWidth, cameraBeautyHairline, cameraBeautyMatte].join("|");
         if (cameraKey !== appliedCameraKey) {
             appliedCameraKey = cameraKey;
             Quickshell.execDetached([
                 ctlPath, "camera", "apply", cameraBeautyEnabled ? "1" : "0",
-                String(cameraBeautySmooth), String(cameraBeautyWhiten), String(cameraBeautyRosy)
+                String(cameraBeautySmooth), String(cameraBeautyWhiten), String(cameraBeautyRosy),
+                String(cameraBeautyEyeSize), String(cameraBeautyFaceWidth),
+                String(cameraBeautyHairline), String(cameraBeautyMatte)
             ]);
         }
     }

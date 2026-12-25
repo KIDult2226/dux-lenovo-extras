@@ -36,7 +36,11 @@ PluginSettings {
             return "系统前置美颜已关闭";
         return "系统前置美颜已开启 · 磨皮 " + String(camera.smooth !== undefined ? camera.smooth : camera.level || 0)
             + " / 美白 " + String(camera.whiten !== undefined ? camera.whiten : 0)
-            + " / 红润 " + String(camera.rosy !== undefined ? camera.rosy : 0);
+            + " / 红润 " + String(camera.rosy !== undefined ? camera.rosy : 0)
+            + " / 大眼 " + String(camera.eye_size || 0)
+            + " / 瘦脸 " + String(camera.face_width || 0)
+            + " / 发际线 " + String(camera.hairline || 0)
+            + " / 去油光 " + String(camera.matte || 0);
     }
 
     function attentionSummary(att) {
@@ -143,7 +147,9 @@ PluginSettings {
             return;
         runCtl("camera", ["apply", cameraBeautyEnabled.value ? "1" : "0",
             String(cameraBeautySmooth.value), String(cameraBeautyWhiten.value),
-            String(cameraBeautyRosy.value)], function() {
+            String(cameraBeautyRosy.value), String(cameraBeautyEyeSize.value),
+            String(cameraBeautyFaceWidth.value), String(cameraBeautyHairline.value),
+            String(cameraBeautyMatte.value)], function() {
             if (root.ready)
                 root.refreshStatus();
         });
@@ -438,6 +444,45 @@ PluginSettings {
         minimum: 0
         maximum: 100
     }
+    SliderSetting {
+        id: cameraBeautyEyeSize
+        settingKey: "cameraBeautyEyeSize"
+        label: "美颜 · 大眼"
+        description: "0-100;默认关闭。系统前置链路在识别到人脸时放大双眼(原厂 SDK 缺少人脸插件时由内置几何实现);无脸时保持原图。"
+        defaultValue: 0
+        minimum: 0
+        maximum: 100
+    }
+
+    SliderSetting {
+        id: cameraBeautyFaceWidth
+        settingKey: "cameraBeautyFaceWidth"
+        label: "美颜 · 瘦脸"
+        description: "0-100;默认关闭。瘦脸/收窄颊部，仅在识别到人脸时生效。"
+        defaultValue: 0
+        minimum: 0
+        maximum: 100
+    }
+
+    SliderSetting {
+        id: cameraBeautyHairline
+        settingKey: "cameraBeautyHairline"
+        label: "美颜 · 发际线"
+        description: "0-100;默认关闭。调整发际线/额头高度，仅在识别到人脸时生效。"
+        defaultValue: 0
+        minimum: 0
+        maximum: 100
+    }
+
+    SliderSetting {
+        id: cameraBeautyMatte
+        settingKey: "cameraBeautyMatte"
+        label: "美颜 · 去油光"
+        description: "0-100;默认关闭。抑制面部皮肤高光油光，不依赖人脸检测。"
+        defaultValue: 0
+        minimum: 0
+        maximum: 100
+    }
 
     StyledText {
         width: parent.width
@@ -520,6 +565,22 @@ PluginSettings {
     }
     Connections {
         target: cameraBeautyRosy
+        function onValueChanged() { if (root.ready) root.applyCamera(); }
+    }
+    Connections {
+        target: cameraBeautyEyeSize
+        function onValueChanged() { if (root.ready) root.applyCamera(); }
+    }
+    Connections {
+        target: cameraBeautyFaceWidth
+        function onValueChanged() { if (root.ready) root.applyCamera(); }
+    }
+    Connections {
+        target: cameraBeautyHairline
+        function onValueChanged() { if (root.ready) root.applyCamera(); }
+    }
+    Connections {
+        target: cameraBeautyMatte
         function onValueChanged() { if (root.ready) root.applyCamera(); }
     }
     Connections {

@@ -422,15 +422,22 @@ def camera_status():
         smooth = int(round(float(beauty.get("smooth", 0))))
         whiten = int(round(float(beauty.get("whiten", 0))))
         rosy = int(round(float(beauty.get("rosy", 0))))
+        eye_size = int(round(float(beauty.get("eye_size", 0))))
+        face_width = int(round(float(beauty.get("face_width", 0))))
+        hairline = int(round(float(beauty.get("hairline", 0))))
+        matte = int(round(float(beauty.get("matte", 0))))
         return {"available": True, "beauty": beauty,
                 "enabled": bool(beauty.get("enabled", True)),
                 "level": smooth, "smooth": smooth,
-                "whiten": whiten, "rosy": rosy}
+                "whiten": whiten, "rosy": rosy,
+                "eye_size": eye_size, "face_width": face_width,
+                "hairline": hairline, "matte": matte}
     except Exception as e:  # noqa: BLE001 - broker may be stopped
         return {"available": False, "error": str(e)}
 
 
 def camera_apply(enabled, *values):
+    eye_size = face_width = hairline = matte = 0
     if len(values) == 1:
         # Backward-compatible single level: scale whiten/rosy as before.
         pct = _clamp_percent(values[0])
@@ -439,6 +446,13 @@ def camera_apply(enabled, *values):
         smooth = _clamp_percent(values[0])
         whiten = _clamp_percent(values[1])
         rosy = _clamp_percent(values[2])
+        if len(values) >= 7:
+            eye_size = _clamp_percent(values[3])
+            face_width = _clamp_percent(values[4])
+            hairline = _clamp_percent(values[5])
+            matte = _clamp_percent(values[6])
+        elif len(values) != 3:
+            raise ValueError("需要 3 项(磨皮 美白 红润)或 7 项(再加大眼 瘦脸 发际线 去油光)参数")
     else:
         raise ValueError("需要 美颜级别 或 磨皮 美白 红润 参数")
     payload = {
@@ -446,6 +460,12 @@ def camera_apply(enabled, *values):
         "smooth": smooth,
         "whiten": whiten,
         "rosy": rosy,
+        "eye_size": eye_size,
+        "face_width": face_width,
+        "hairline": hairline,
+        "forehead": 0,
+        "jaw": 0,
+        "matte": matte,
         "warmth": 0.0,
         "saturation": 1.0,
         "mode": 0,
@@ -528,7 +548,7 @@ def main(argv):
             "       lenovo-extras-ctl attention apply <0|1> [release-seconds]\n"
             "       lenovo-extras-ctl attention status\n"
             "       lenovo-extras-ctl camera apply <0|1> <level 0-100>\n"
-            "       lenovo-extras-ctl camera apply <0|1> <smooth> <whiten> <rosy>\n"
+            "       lenovo-extras-ctl camera apply <0|1> <smooth> <whiten> <rosy> [eye_size face_width hairline matte]\n"
             "       lenovo-extras-ctl camera status"
         )
         return 0
