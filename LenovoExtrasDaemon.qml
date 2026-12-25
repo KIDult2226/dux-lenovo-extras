@@ -25,7 +25,9 @@ PluginComponent {
     property bool attentionEnabled: false
     property string attentionTimeout: "3"
     property bool cameraBeautyEnabled: true
-    property int cameraBeautyLevel: 45
+    property int cameraBeautySmooth: 45
+    property int cameraBeautyWhiten: 30
+    property int cameraBeautyRosy: 25
     property string appliedCameraKey: ""
     property bool doubleTapEnabled: true
     property string appliedFeaturesKey: ""
@@ -60,8 +62,16 @@ PluginComponent {
         attentionEnabled = !!loadSetting("attentionEnabled", false);
         attentionTimeout = String(loadSetting("attentionTimeout", "3"));
         cameraBeautyEnabled = !!loadSetting("cameraBeautyEnabled", true);
-        const rawCameraLevel = Number(loadSetting("cameraBeautyLevel", 45));
-        cameraBeautyLevel = isNaN(rawCameraLevel) ? 45 : Math.max(0, Math.min(100, Math.round(rawCameraLevel)));
+        const rawLegacyLevel = Number(loadSetting("cameraBeautyLevel", 45));
+        const legacyLevel = isNaN(rawLegacyLevel) ? 45 : Math.max(0, Math.min(100, Math.round(rawLegacyLevel)));
+        const readPercent = function(key, fallback) {
+            const raw = Number(loadSetting(key, -1));
+            return (isNaN(raw) || raw < 0) ? Math.max(0, Math.min(100, Math.round(fallback)))
+                : Math.max(0, Math.min(100, Math.round(raw)));
+        };
+        cameraBeautySmooth = readPercent("cameraBeautySmooth", legacyLevel);
+        cameraBeautyWhiten = readPercent("cameraBeautyWhiten", legacyLevel * 2 / 3);
+        cameraBeautyRosy = readPercent("cameraBeautyRosy", legacyLevel * 0.55);
         doubleTapEnabled = !!loadSetting("doubleTapEnabled", true);
     }
 
@@ -74,10 +84,14 @@ PluginComponent {
         appliedFeaturesKey = key;
         Quickshell.execDetached([ctlPath, "attention", "apply", attentionEnabled ? "1" : "0", attentionTimeout]);
         Quickshell.execDetached([ctlPath, "double-tap", "apply", doubleTapEnabled ? "1" : "0"]);
-        const cameraKey = (cameraBeautyEnabled ? "1" : "0") + "|" + String(cameraBeautyLevel);
+        const cameraKey = (cameraBeautyEnabled ? "1" : "0") + "|"
+            + String(cameraBeautySmooth) + "|" + String(cameraBeautyWhiten) + "|" + String(cameraBeautyRosy);
         if (cameraKey !== appliedCameraKey) {
             appliedCameraKey = cameraKey;
-            Quickshell.execDetached([ctlPath, "camera", "apply", cameraBeautyEnabled ? "1" : "0", String(cameraBeautyLevel)]);
+            Quickshell.execDetached([
+                ctlPath, "camera", "apply", cameraBeautyEnabled ? "1" : "0",
+                String(cameraBeautySmooth), String(cameraBeautyWhiten), String(cameraBeautyRosy)
+            ]);
         }
     }
 

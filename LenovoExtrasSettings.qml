@@ -34,7 +34,9 @@ PluginSettings {
             return "系统相机 broker 不可用";
         if (!camera.enabled)
             return "系统前置美颜已关闭";
-        return "系统前置美颜已开启 · 级别 " + String(camera.level || 0);
+        return "系统前置美颜已开启 · 磨皮 " + String(camera.smooth !== undefined ? camera.smooth : camera.level || 0)
+            + " / 美白 " + String(camera.whiten !== undefined ? camera.whiten : 0)
+            + " / 红润 " + String(camera.rosy !== undefined ? camera.rosy : 0);
     }
 
     function attentionSummary(att) {
@@ -139,7 +141,9 @@ PluginSettings {
     function applyCamera() {
         if (!root.ready)
             return;
-        runCtl("camera", ["apply", cameraBeautyEnabled.value ? "1" : "0", String(cameraBeautyLevel.value)], function() {
+        runCtl("camera", ["apply", cameraBeautyEnabled.value ? "1" : "0",
+            String(cameraBeautySmooth.value), String(cameraBeautyWhiten.value),
+            String(cameraBeautyRosy.value)], function() {
             if (root.ready)
                 root.refreshStatus();
         });
@@ -406,11 +410,31 @@ PluginSettings {
     }
 
     SliderSetting {
-        id: cameraBeautyLevel
-        settingKey: "cameraBeautyLevel"
-        label: "系统前置美颜级别"
-        description: "0-100;默认 45。同时缩放磨皮/美白/红润强度,对所有非 Dux 应用生效。"
+        id: cameraBeautySmooth
+        settingKey: "cameraBeautySmooth"
+        label: "美颜 · 磨皮"
+        description: "0-100;默认 45。由 y900-camera-broker 对所有非 Dux 应用的前置摄像头画面执行;Dux 相机可在应用内自行覆盖参数。"
         defaultValue: 45
+        minimum: 0
+        maximum: 100
+    }
+
+    SliderSetting {
+        id: cameraBeautyWhiten
+        settingKey: "cameraBeautyWhiten"
+        label: "美颜 · 美白"
+        description: "0-100;默认 30。"
+        defaultValue: 30
+        minimum: 0
+        maximum: 100
+    }
+
+    SliderSetting {
+        id: cameraBeautyRosy
+        settingKey: "cameraBeautyRosy"
+        label: "美颜 · 红润"
+        description: "0-100;默认 25。"
+        defaultValue: 25
         minimum: 0
         maximum: 100
     }
@@ -487,7 +511,15 @@ PluginSettings {
         function onValueChanged() { if (root.ready) root.applyCamera(); }
     }
     Connections {
-        target: cameraBeautyLevel
+        target: cameraBeautySmooth
+        function onValueChanged() { if (root.ready) root.applyCamera(); }
+    }
+    Connections {
+        target: cameraBeautyWhiten
+        function onValueChanged() { if (root.ready) root.applyCamera(); }
+    }
+    Connections {
+        target: cameraBeautyRosy
         function onValueChanged() { if (root.ready) root.applyCamera(); }
     }
     Connections {

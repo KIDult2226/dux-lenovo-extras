@@ -419,20 +419,33 @@ def camera_status():
     try:
         raw = _camera_call("GetBeauty", timeout=1.0)
         beauty = json.loads(str(raw))
+        smooth = int(round(float(beauty.get("smooth", 0))))
+        whiten = int(round(float(beauty.get("whiten", 0))))
+        rosy = int(round(float(beauty.get("rosy", 0))))
         return {"available": True, "beauty": beauty,
                 "enabled": bool(beauty.get("enabled", True)),
-                "level": int(round(float(beauty.get("smooth", 0))))}
+                "level": smooth, "smooth": smooth,
+                "whiten": whiten, "rosy": rosy}
     except Exception as e:  # noqa: BLE001 - broker may be stopped
         return {"available": False, "error": str(e)}
 
 
-def camera_apply(enabled, level):
-    pct = _clamp_percent(level)
+def camera_apply(enabled, *values):
+    if len(values) == 1:
+        # Backward-compatible single level: scale whiten/rosy as before.
+        pct = _clamp_percent(values[0])
+        smooth, whiten, rosy = pct, int(round(pct * 2 / 3)), int(round(pct * 0.55))
+    elif len(values) >= 3:
+        smooth = _clamp_percent(values[0])
+        whiten = _clamp_percent(values[1])
+        rosy = _clamp_percent(values[2])
+    else:
+        raise ValueError("需要 美颜级别 或 磨皮 美白 红润 参数")
     payload = {
         "enabled": bool(enabled),
-        "smooth": pct,
-        "whiten": int(round(pct * 2 / 3)),
-        "rosy": int(round(pct * 0.55)),
+        "smooth": smooth,
+        "whiten": whiten,
+        "rosy": rosy,
         "warmth": 0.0,
         "saturation": 1.0,
         "mode": 0,
@@ -514,7 +527,8 @@ def main(argv):
             "       lenovo-extras-ctl double-tap apply <0|1>\n"
             "       lenovo-extras-ctl attention apply <0|1> [release-seconds]\n"
             "       lenovo-extras-ctl attention status\n"
-            "       lenovo-extras-ctl camera apply <0|1> <beauty-level 0-100>\n"
+            "       lenovo-extras-ctl camera apply <0|1> <level 0-100>\n"
+            "       lenovo-extras-ctl camera apply <0|1> <smooth> <whiten> <rosy>\n"
             "       lenovo-extras-ctl camera status"
         )
         return 0
@@ -540,8 +554,8 @@ def main(argv):
             attention_apply(argv[3] == "1", argv[4] if len(argv) == 5 else None)
         elif cmd == "camera" and len(argv) == 3 and argv[2] == "status":
             print(json.dumps(camera_status(), ensure_ascii=False))
-        elif cmd == "camera" and len(argv) == 5 and argv[2] == "apply":
-            camera_apply(argv[3] == "1", argv[4])
+        elif cmd == "camera" and len(argv) >= 5 and argv[2] == "apply":
+            camera_apply(argv[3] == "1", *argv[4:])
         else:
             return fail("invalid arguments (use --help)")
     except Exception as e:  # noqa: BLE001 - surface a clean error to the Dux UI
