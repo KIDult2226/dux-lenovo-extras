@@ -22,6 +22,7 @@ Lenovo Y900 (TB522FU / SM8750) 的独立 Dux 插件、设置页与 Control Cente
 - **键盘彩灯**: 原装磁吸键盘 UART MCU;颜色(RGB)、原厂灯效(常亮 `always` / 彩色律动 `color_pulse` / 白色呼吸 `breathe`)、速度(慢/中/快)、开关。由 `lenovoKbdLight` 快控瓦片提供单点开关和长按灯效菜单。
 - **背部灯环**: Awinic AW22127 (i2c8 0x6a);颜色、常亮/旋转/循环效果、亮度 0-255。由 `lenovoRingLight` 快控瓦片提供总开关和长按灯效菜单。
   - 自动化:`充电时按电量显示颜色`(低于20%红、20-49%橙、50-79%蓝、80%以上绿,慢速呼吸);`通知到达时闪灯提示`(来电红、微信绿、QQ 青蓝、Telegram 蓝、短信绿、其他暖白,6 秒快速旋转);默认在勿扰模式下也闪灯,可在设置页关闭"勿扰模式下也闪灯"以遵循 Dux 勿扰。
+- **系统前置摄像头美颜**: 在插件设置页独立调节启用、磨皮、美白、红润 0-100（默认 45/30/25）；`LenovoExtrasDaemon.qml` 持久化设置并调用 `lenovo-extras-ctl camera apply <0|1> <smooth> <whiten> <rosy>`，经 D-Bus `org.y900.Camera1.SetBeauty/GetBeauty` 下发给 `y900-camera-broker`。所有非 Dux 应用通过系统相机宿主调用前摄（DroidLoom、WeMeet、v4l2、PipeWire）统一应用原厂 Meishe Beauty；Dux 相机仍可在应用内自行覆盖参数。兼容旧的单级别设置（首次迁移按旧 level 缩放美白/红润）。
 - **后置闪光灯**: PM8550 4 通道闪光灯(源 1+4);Control Center 手电筒瓦片,单点开关、长按选择原厂 5 档亮度(`torchStrengthMaxLevel=5`,20%-100%,对应约 100-500 mA)。
 - **注视不息屏(原厂 AON)**: 解锁且亮屏时按需打开 `/dev/tb522fu-aon-cam`,由 `tb522fu-gaze-awake` 通过 SSC `camera_handshake`/`camera_gaze` 订阅原厂 OG0VE AON 眼动事件,有效注视时通过 DMS `org.freedesktop.ScreenSaver` 独立 inhibitor 抑制息屏;锁屏、面板熄灭、关闭开关或移开视线超过设定延迟(默认 3 秒,可在设置页选 1/2/3/5/10 秒)后释放 inhibitor 并关闭设备下电。不再探测前摄。设置页显示实时状态,默认关闭。
 - **双击亮屏**：熄屏后由 NT36536 固件识别双击，经 `KEY_WAKEUP` 点亮屏幕，不解锁。开关控制的是亮屏手势，不是桌面双击锁屏。
